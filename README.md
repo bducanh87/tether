@@ -66,7 +66,7 @@ Dữ liệu file, tin nhắn, ảnh chụp màn hình và luồng video màn hì
 .\tether.exe --port 9000 --no-lan-radar
 ```
 
-Mở `http://localhost:54321` trên máy tính hoặc địa chỉ `http://192.168.x.x:54321` in trên màn hình console từ điện thoại cùng Wi-Fi để kết nối và chia sẻ file ngay lập tức!
+Trên Windows, bản phát hành `tether.exe` chạy nền, không hiện cửa sổ console. Mở `http://localhost:54321` trên máy tính hoặc dùng `--app` hay `--open` để mở giao diện. Trên điện thoại cùng Wi-Fi, dùng địa chỉ LAN của máy tính, ví dụ `http://192.168.1.10:54321`. Để dừng máy chủ trên Windows, chọn `tether.exe` trong Task Manager rồi chọn **End task**.
 
 ---
 

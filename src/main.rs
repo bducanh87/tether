@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod assets;
 mod config;
 mod signaling;
@@ -39,6 +41,9 @@ async fn catch_all_get(Path(path): Path<String>, headers: HeaderMap) -> Response
 fn launch_ui(url: &str, app_mode: bool) {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
         if app_mode {
             let candidates = [
                 r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -55,6 +60,7 @@ fn launch_ui(url: &str, app_mode: bool) {
             }
         }
         let _ = std::process::Command::new("cmd")
+            .creation_flags(CREATE_NO_WINDOW)
             .args(["/C", "start", "", url])
             .spawn();
     }

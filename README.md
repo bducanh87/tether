@@ -2,6 +2,10 @@
 
 > **Zero-Cloud · Single ~1.1 MB Rust Executable · Post-Quantum Hybrid E2EE (`TH03`: `X-Wing` ML-KEM-768 + X25519) · Automatic Host Failover · AirDrop-Style LAN Radar · Live Media/Code Preview · P2P Screen Share**
 
+![Phòng Tether trên máy tính ở chế độ tối, hiển thị mã QR, hai thiết bị kết nối qua LAN và hai tệp được chia sẻ](docs/screenshots/desktop.png)
+
+*Mã QR trong ảnh chỉ dùng để minh họa và không chứa khóa phòng.* · [Xem giao diện di động](#tether-on-mobile)
+
 ---
 
 ## 🇻🇳 Giới thiệu (Tiếng Việt)
@@ -73,6 +77,12 @@ Trên Windows, bản phát hành `tether.exe` chạy nền, không hiện cửa 
 ## 🌐 English Overview
 
 **Tether** is a zero-cloud, peer-to-peer E2EE file transfer and real-time collaboration studio compiled into a **single ~1.1 MB Rust binary** with zero external runtime dependencies.
+
+### Tether on mobile
+
+| Share a room | Exchange files and code | Preview before downloading |
+| :---: | :---: | :---: |
+| ![Room link and QR code with two devices connected](docs/screenshots/mobile-room.png) | ![Shared files and a JavaScript snippet in the room chat](docs/screenshots/mobile-chat.png) | ![Preview of a shared PNG with copy and download controls](docs/screenshots/mobile-preview.png) |
 
 ### Key Capabilities
 

@@ -1,0 +1,33 @@
+[Unit]
+Description=Tether - Post-Quantum P2P E2EE File Transfer & Live Workspace
+Documentation=https://github.com/tether
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+EnvironmentFile=-/etc/default/tether
+ExecStart=/usr/bin/tether
+Restart=on-failure
+RestartSec=3
+
+# Security hardening (stateless zero-storage signaling server)
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=256M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

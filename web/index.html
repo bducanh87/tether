@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="auto">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#06090f">
+  <title>Tether — Post-Quantum P2P E2EE File Transfer &amp; Live Workspace</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="modulepreload" href="/js/app.js">
+  <link rel="modulepreload" href="/js/room.js">
+  <link rel="modulepreload" href="/js/i18n.js">
+  <link rel="modulepreload" href="/js/crypto.js">
+  <link rel="modulepreload" href="/js/pq.js">
+  <link rel="modulepreload" href="/js/transfer.js">
+  <link rel="modulepreload" href="/js/sink.js">
+  <link rel="modulepreload" href="/js/qr.js">
+</head>
+<body>
+  <!-- Ambient Precision Grid & Optical Glow Backdrop -->
+  <div class="bg-stage" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="bg-orb bg-orb-a"></div>
+    <div class="bg-orb bg-orb-b"></div>
+  </div>
+
+  <!-- Inline Monochrome SVG Icon Sprite (Zero external fonts or noisy emojis) -->
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-plus" viewBox="0 0 16 16"><path fill="currentColor" d="M8 2.75a.75.75 0 0 1 .75.75v3.75h3.75a.75.75 0 0 1 0 1.5H8.75v3.75a.75.75 0 0 1-1.5 0V8.75H3.5a.75.75 0 0 1 0-1.5h3.75V3.5A.75.75 0 0 1 8 2.75Z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 16 16"><path fill="currentColor" d="M1.75 2.5A1.75 1.75 0 0 0 0 4.25v7.5C0 12.716.784 13.5 1.75 13.5h12.5A1.75 1.75 0 0 0 16 11.75v-6A1.75 1.75 0 0 0 14.25 4H7.536a.75.75 0 0 1-.53-.22L5.94 2.72A1.75 1.75 0 0 0 4.702 2.5H1.75Zm0 1.5h2.952a.25.25 0 0 1 .177.073l1.066 1.066c.422.422.995.661 1.591.661h6.714a.25.25 0 0 1 .25.25v5.7a.25.25 0 0 1-.25.25H1.75a.25.25 0 0 1-.25-.25v-7.5a.25.25 0 0 1 .25-.25Z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><path fill="currentColor" d="M4 2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V2Zm2-.5a.5.5 0 0 0-.5.5v8a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5V2a.5.5 0 0 0-.5-.5H6ZM2.5 5a.5.5 0 0 0-.5.5V13a1.5 1.5 0 0 0 1.5 1.5h7a.5.5 0 0 0 0-1h-7a.5.5 0 0 1-.5-.5V5.5a.5.5 0 0 0-.5-.5Z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path fill="currentColor" d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 1 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 16 16"><path fill="currentColor" d="M8 .67a1 1 0 0 1 .39.08l5.5 2.36a1 1 0 0 1 .61.92v3.28c0 3.74-2.36 6.69-6.11 7.94a1.2 1.2 0 0 1-.78 0C3.86 14 1.5 11.05 1.5 7.31V4.03a1 1 0 0 1 .61-.92l5.5-2.36A1 1 0 0 1 8 .67Zm0 1.54L3 4.35v2.96c0 3 1.85 5.45 5 6.53 3.15-1.08 5-3.53 5-6.53V4.35L8 2.21Z"/></symbol>
+    <symbol id="i-shield-check" viewBox="0 0 16 16"><path fill="currentColor" d="M8 .67a1 1 0 0 1 .39.08l5.5 2.36a1 1 0 0 1 .61.92v3.28c0 3.74-2.36 6.69-6.11 7.94a1.2 1.2 0 0 1-.78 0C3.86 14 1.5 11.05 1.5 7.31V4.03a1 1 0 0 1 .61-.92l5.5-2.36A1 1 0 0 1 8 .67Zm2.85 5.18a.75.75 0 0 0-1.06-1.06L7.25 7.33 6.22 6.3a.75.75 0 1 0-1.06 1.06l1.56 1.56a.75.75 0 0 0 1.06 0l3.07-3.07Z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 16 16"><path fill="currentColor" d="M5 6V4.5a3 3 0 1 1 6 0V6h.75A1.75 1.75 0 0 1 13.5 7.75v5.5A1.75 1.75 0 0 1 11.75 15h-7.5A1.75 1.75 0 0 1 2.5 13.25v-5.5A1.75 1.75 0 0 1 4.25 6H5Zm1.5 0h3V4.5a1.5 1.5 0 1 0-3 0V6Z"/></symbol>
+    <symbol id="i-radar" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1.5a6.5 6.5 0 1 0 4.6 11.1.75.75 0 1 0-1.06-1.06A5 5 0 1 1 13 8a.75.75 0 0 0 1.5 0A6.5 6.5 0 0 0 8 1.5Zm0 3A3.5 3.5 0 1 0 11.5 8a.75.75 0 0 0-1.5 0 2 2 0 1 1-.59-1.41l-1.94 1.94a1 1 0 1 0 1.06 1.06l2.47-2.47A3.49 3.49 0 0 0 8 4.5Z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 16 16"><path fill="currentColor" d="M2.25 2A1.75 1.75 0 0 0 .5 3.75v7.5C.5 12.216 1.284 13 2.25 13h1.5v2.19a.5.5 0 0 0 .85.35L7.14 13h6.61a1.75 1.75 0 0 0 1.75-1.75v-7.5A1.75 1.75 0 0 0 13.75 2H2.25ZM2 3.75a.25.25 0 0 1 .25-.25h11.5a.25.25 0 0 1 .25.25v7.5a.25.25 0 0 1-.25.25H6.52l-1.27 1.27V11.5h-3a.25.25 0 0 1-.25-.25v-7.5Z"/></symbol>
+    <symbol id="i-code" viewBox="0 0 16 16"><path fill="currentColor" d="M5.78 4.22a.75.75 0 0 1 0 1.06L3.06 8l2.72 2.72a.75.75 0 1 1-1.06 1.06L1.47 8.53a.75.75 0 0 1 0-1.06l3.25-3.25a.75.75 0 0 1 1.06 0Zm4.44 0a.75.75 0 0 1 1.06 0l3.25 3.25a.75.75 0 0 1 0 1.06l-3.25 3.25a.75.75 0 1 1-1.06-1.06L12.94 8l-2.72-2.72a.75.75 0 0 1 0-1.06Z"/></symbol>
+    <symbol id="i-clipboard" viewBox="0 0 16 16"><path fill="currentColor" d="M5.75 1a.75.75 0 0 0-.75.75v.5H3.75A1.75 1.75 0 0 0 2 4v9.25C2 14.216 2.784 15 3.75 15h8.5A1.75 1.75 0 0 0 14 13.25V4a1.75 1.75 0 0 0-1.75-1.75H11v-.5a.75.75 0 0 0-.75-.75h-4.5Zm.75 1.5h3v1h-3v-1Zm-2.75 1.25H5v.5c0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75v-.5h1.25a.25.25 0 0 1 .25.25v9.25a.25.25 0 0 1-.25.25h-8.5a.25.25 0 0 1-.25-.25V4a.25.25 0 0 1 .25-.25Z"/></symbol>
+    <symbol id="i-screen" viewBox="0 0 16 16"><path fill="currentColor" d="M1.75 2A1.75 1.75 0 0 0 0 3.75v7.5C0 12.216.784 13 1.75 13h4.5v1.25h-2a.75.75 0 0 0 0 1.5h7.5a.75.75 0 0 0 0-1.5h-2V13h4.5A1.75 1.75 0 0 0 16 11.25v-7.5A1.75 1.75 0 0 0 14.25 2H1.75Zm0 1.5h12.5a.25.25 0 0 1 .25.25v7.5a.25.25 0 0 1-.25.25H1.75a.25.25 0 0 1-.25-.25v-7.5a.25.25 0 0 1 .25-.25Z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1.75a.75.75 0 0 1 .75.75v6.69l2.22-2.22a.75.75 0 1 1 1.06 1.06l-3.5 3.5a.75.75 0 0 1-1.06 0l-3.5-3.5a.75.75 0 0 1 1.06-1.06l2.22 2.22V2.5A.75.75 0 0 1 8 1.75ZM2.5 13a.75.75 0 0 0 0 1.5h11a.75.75 0 0 0 0-1.5h-11Z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 16 16"><path fill="currentColor" d="M8 3C4.3 3 1.38 5.28.4 8c.98 2.72 3.9 5 7.6 5s6.62-2.28 7.6-5C14.62 5.28 11.7 3 8 3Zm0 8.25A3.25 3.25 0 1 1 8 4.75a3.25 3.25 0 0 1 0 6.5Zm0-1.75a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 16 16"><path fill="currentColor" d="M6.5 1.75A.75.75 0 0 1 7.25 1h1.5a.75.75 0 0 1 .75.75V3h3.75a.75.75 0 0 1 0 1.5h-.6l-.65 9.1A1.75 1.75 0 0 1 10.25 15h-4.5A1.75 1.75 0 0 1 4 13.6l-.65-9.1h-.6a.75.75 0 0 1 0-1.5H6.5V1.75ZM4.86 4.5l.63 8.9a.25.25 0 0 0 .25.1h4.52a.25.25 0 0 0 .25-.1l.63-8.9H4.86Z"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path fill="currentColor" d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.75.75 0 1 1 1.06 1.06L9.06 8l3.22 3.22a.75.75 0 1 1-1.06 1.06L8 9.06l-3.22 3.22a.75.75 0 0 1-1.06-1.06L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></symbol>
+    <symbol id="i-crown" viewBox="0 0 16 16"><path fill="currentColor" d="M2.2 12.5 1 4.8l3.7 2.4L8 2.8l3.3 4.4L15 4.8l-1.2 7.7H2.2Zm.8 1.5a.75.75 0 0 1 0-1.5h10a.75.75 0 0 1 0 1.5H3Z"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 16 16"><path fill="currentColor" d="M2.5 3A1.5 1.5 0 0 0 1 4.5v6A1.5 1.5 0 0 0 2.5 12h11a1.5 1.5 0 0 0 1.5-1.5v-6A1.5 1.5 0 0 0 13.5 3h-11Zm0 1.5h11v6h-11v-6ZM0 13.25a.75.75 0 0 1 .75-.75h14.5a.75.75 0 0 1 0 1.5H.75a.75.75 0 0 1-.75-.75Z"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 16 16"><path fill="currentColor" d="M5 1.5A1.5 1.5 0 0 0 3.5 3v10A1.5 1.5 0 0 0 5 14.5h6a1.5 1.5 0 0 0 1.5-1.5V3A1.5 1.5 0 0 0 11 1.5H5ZM5 3h6v8.5H5V3Zm3 10.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5Z"/></symbol>
+    <symbol id="i-tablet" viewBox="0 0 16 16"><path fill="currentColor" d="M3.5 1.5A1.5 1.5 0 0 0 2 3v10a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 14 13V3a1.5 1.5 0 0 0-1.5-1.5h-9Zm0 1.5h9v8.5h-9V3ZM8 13.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5Z"/></symbol>
+    <symbol id="i-zip" viewBox="0 0 16 16"><path fill="currentColor" d="M3.75 1.5A1.75 1.75 0 0 0 2 3.25v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0 0 14 12.75v-9.5A1.75 1.75 0 0 0 12.25 1.5h-8.5ZM7 3h1.5v1.5H7V3Zm1.5 1.5H10V6H8.5V4.5ZM7 6h1.5v1.5H7V6Zm1.5 1.5H10V9H8.5V7.5ZM7 9h3v2.5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1-.5-.5V9Z"/></symbol>
+    <symbol id="i-link" viewBox="0 0 16 16"><path fill="currentColor" d="M6.35 10.65a2.75 2.75 0 0 1 0-3.89l2.41-2.41a2.75 2.75 0 0 1 3.89 3.89l-1.06 1.06a.75.75 0 1 1-1.06-1.06l1.06-1.06a1.25 1.25 0 1 0-1.77-1.77L7.41 7.82a1.25 1.25 0 0 0 0 1.77.75.75 0 1 1-1.06 1.06Zm3.3-5.3a2.75 2.75 0 0 1 0 3.89l-2.41 2.41a2.75 2.75 0 0 1-3.89-3.89l1.06-1.06a.75.75 0 0 1 1.06 1.06L4.41 8.82a1.25 1.25 0 0 0 1.77 1.77l2.41-2.41a1.25 1.25 0 0 0 0-1.77.75.75 0 0 1 1.06-1.06Z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16"><path fill="currentColor" d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89l-1.44 1.44h4.05V1.5l-1.54 1.54A7 7 0 1 0 15 8a.75.75 0 0 0-1.5 0Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1A.75.75 0 0 1 8 1Zm0 3.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm0 8.75a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1a.75.75 0 0 1 .75-.75ZM1 8a.75.75 0 0 1 .75-.75h1a.75.75 0 0 1 0 1.5h-1A.75.75 0 0 1 1 8Zm11.5 0a.75.75 0 0 1 .75-.75h1a.75.75 0 0 1 0 1.5h-1a.75.75 0 0 1-.75-.75ZM3.05 3.05a.75.75 0 0 1 1.06 0l.71.71a.75.75 0 0 1-1.06 1.06l-.71-.71a.75.75 0 0 1 0-1.06Zm8.13 8.13a.75.75 0 0 1 1.06 0l.71.71a.75.75 0 1 1-1.06 1.06l-.71-.71a.75.75 0 0 1 0-1.06Zm1.77-8.13a.75.75 0 0 1 0 1.06l-.71.71a.75.75 0 0 1-1.06-1.06l.71-.71a.75.75 0 0 1 1.06 0ZM4.82 11.18a.75.75 0 0 1 0 1.06l-.71.71a.75.75 0 1 1-1.06-1.06l.71-.71a.75.75 0 0 1 1.06 0Z"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 16 16"><path fill="currentColor" d="M6.2 1.25a.75.75 0 0 1 .26.86A5.5 5.5 0 0 0 13.89 9.54a.75.75 0 0 1 1.02.9A7 7 0 1 1 5.56 1.09a.75.75 0 0 1 .64.16Z"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM8 3a5 5 0 0 1 0 10V3Z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1ZM2.58 7.25h2.2c.08-1.49.45-2.85 1.05-3.88A5.52 5.52 0 0 0 2.58 7.25Zm0 1.5a5.52 5.52 0 0 0 3.25 3.88c-.6-1.03-.97-2.39-1.05-3.88h-2.2Zm3.7 0c.11 1.62.58 3.04 1.26 3.92.15.2.3.33.46.33s.31-.13.46-.33c.68-.88 1.15-2.3 1.26-3.92H6.28Zm3.44-1.5c-.11-1.62-.58-3.04-1.26-3.92-.15-.2-.3-.33-.46-.33s-.31.13-.46.33c-.68.88-1.15 2.3-1.26 3.92h3.44Zm1.5 0h2.2a5.52 5.52 0 0 0-3.25-3.88c.6 1.03.97 2.39 1.05 3.88Zm0 1.5c-.08 1.49-.45 2.85-1.05 3.88a5.52 5.52 0 0 0 3.25-3.88h-2.2Z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM8 4a.75.75 0 0 1 .75.75v3l2 1.2a.75.75 0 1 1-.77 1.29l-2.36-1.42A.75.75 0 0 1 7.25 8.2V4.75A.75.75 0 0 1 8 4Z"/></symbol>
+    <symbol id="i-flame" viewBox="0 0 16 16"><path fill="currentColor" d="M8.5 1.2c.25 2.15-.7 3.55-1.85 4.75C5.5 7.15 4.75 8.15 4.75 9.8A3.25 3.25 0 0 0 8 13.05a3.25 3.25 0 0 0 3.25-3.25c0-1.4-.65-2.4-1.25-3.25.05 1-.45 1.65-1.05 2 .2-1.3-.35-2.6-1.4-3.75.7-.95 1.15-2.1.95-3.6ZM8 14.5A4.75 4.75 0 0 1 3.25 9.8c0-2.15 1.1-3.55 2.35-4.85C6.8 3.7 7.6 2.55 7.5 1a.5.5 0 0 1 .82-.41c1.75 1.4 2.35 3.3 2.05 4.75 1.4 1.1 2.38 2.55 2.38 4.46A4.75 4.75 0 0 1 8 14.5Z"/></symbol>
+    <symbol id="i-pip" viewBox="0 0 16 16"><path fill="currentColor" d="M1.75 2.5A1.75 1.75 0 0 0 0 4.25v7.5C0 12.716.784 13.5 1.75 13.5h12.5A1.75 1.75 0 0 0 16 11.75v-7.5A1.75 1.75 0 0 0 14.25 2.5H1.75ZM1.5 4.25A.25.25 0 0 1 1.75 4h12.5a.25.25 0 0 1 .25.25v7.5a.25.25 0 0 1-.25.25H1.75a.25.25 0 0 1-.25-.25v-7.5ZM8.5 7.5A.5.5 0 0 0 8 8v2.5a.5.5 0 0 0 .5.5H13a.5.5 0 0 0 .5-.5V8a.5.5 0 0 0-.5-.5H8.5Z"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 16 16"><path fill="currentColor" d="M2 2.75A.75.75 0 0 1 2.75 2H6a.75.75 0 0 1 0 1.5H3.5V6A.75.75 0 0 1 2 6V2.75Zm8-.75h3.25a.75.75 0 0 1 .75.75V6a.75.75 0 0 1-1.5 0V3.5H10A.75.75 0 0 1 10 2ZM2.75 9.25a.75.75 0 0 1 .75.75v2.5H6A.75.75 0 0 1 6 14H2.75a.75.75 0 0 1-.75-.75V10a.75.75 0 0 1 .75-.75Zm10.5 0a.75.75 0 0 1 .75.75v3.25a.75.75 0 0 1-.75.75H10a.75.75 0 0 1 0-1.5h2.5V10a.75.75 0 0 1 .75-.75Z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 16 16"><path fill="currentColor" d="M1.72 2.13a.75.75 0 0 1 .84-.12l12 5.25a.75.75 0 0 1 0 1.38l-12 5.25a.75.75 0 0 1-1.03-.85L2.7 8.75H8a.75.75 0 0 0 0-1.5H2.7L1.53 2.96a.75.75 0 0 1 .19-.83Z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 16 16"><path fill="currentColor" d="M11.78 1.97a1.75 1.75 0 0 1 2.47 2.47l-8.1 8.1a1.75 1.75 0 0 1-.82.46l-2.66.67a.5.5 0 0 1-.61-.61l.67-2.66c.08-.31.24-.59.46-.82l8.59-7.61Zm1.41 1.06a.25.25 0 0 0-.35 0L4.3 11.57l-.34 1.35 1.35-.34 8.54-8.54a.25.25 0 0 0 0-.35l-.66-.66Z"/></symbol>
+    <symbol id="i-users" viewBox="0 0 16 16"><path fill="currentColor" d="M5.5 3.5a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0ZM8 7.5c-2.67 0-5 1.34-5 3.25V12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1.25C13 8.84 10.67 7.5 8 7.5Z"/></symbol>
+    <symbol id="i-vault" viewBox="0 0 16 16"><path fill="currentColor" d="M2.75 2A1.75 1.75 0 0 0 1 3.75v8.5C1 13.216 1.784 14 2.75 14h10.5A1.75 1.75 0 0 0 15 12.25v-8.5A1.75 1.75 0 0 0 13.25 2H2.75ZM2.5 3.75a.25.25 0 0 1 .25-.25h10.5a.25.25 0 0 1 .25.25v2.75h-11V3.75Zm0 4.25h11v4.25a.25.25 0 0 1-.25.25H2.75a.25.25 0 0 1-.25-.25V8Z"/></symbol>
+  </svg>
+
+  <!-- Full-Screen Drag & Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-overlay-box">
+      <div class="drop-overlay-ring">
+        <svg class="icon icon-xl"><use href="#i-download"/></svg>
+      </div>
+      <div class="drop-overlay-title" data-i18n="drop.overlay_title">Thả File hoặc Thư mục vào đây</div>
+      <div class="drop-overlay-sub" data-i18n="drop.overlay_sub">Truyền trực tiếp P2P · Mã hóa hậu lượng tử · Không lưu trên máy chủ</div>
+    </div>
+  </div>
+
+  <!-- Hidden File & Folder Pickers -->
+  <input id="file-input" type="file" multiple class="hidden">
+  <input id="folder-input" type="file" webkitdirectory directory multiple class="hidden">
+
+  <!-- Floating Glass Command Bar -->
+  <header class="topnav-wrap">
+    <div class="topnav-bar">
+      <div class="topnav-left">
+        <a id="brand-home" class="brand-compact" href="/">
+          <img src="/assets/icon.svg" alt="Tether" class="brand-logo">
+          <span class="brand-wordmark">Tether</span>
+          <span class="brand-chip">PQ · TH03</span>
+        </a>
+        <span class="nav-sep nav-sep-brand" aria-hidden="true"></span>
+        <div class="status-cluster">
+          <div id="ws-pill" class="status-pill">
+            <span class="status-dot"></span>
+            <span id="ws-pill-text" data-i18n="nav.ws_offline">Đang kết nối...</span>
+          </div>
+          <div id="e2ee-pill" class="status-pill pq-pill hidden">
+            <svg class="icon"><use href="#i-shield-check"/></svg>
+            <span id="e2ee-pill-text" data-i18n="nav.e2ee_verified">E2EE Hậu lượng tử (#key)</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="topnav-right" aria-label="Controls">
+        <button id="btn-open-join" class="nav-link" type="button">
+          <svg class="icon"><use href="#i-link"/></svg>
+          <span data-i18n="nav.join_room">Vào phòng</span>
+        </button>
+        <button id="btn-new-room" class="nav-link" type="button">
+          <svg class="icon"><use href="#i-refresh"/></svg>
+          <span data-i18n="nav.new_room">Phòng mới</span>
+        </button>
+        <span class="nav-sep" aria-hidden="true"></span>
+        <button id="btn-lang" class="nav-link nav-link-compact" type="button" data-i18n-title="nav.lang_toggle">
+          <svg class="icon"><use href="#i-globe"/></svg>
+          <span id="lang-label">VI</span>
+        </button>
+        <button id="btn-theme" class="nav-link nav-link-compact" type="button" data-i18n-title="nav.theme_toggle">
+          <svg class="icon"><use id="theme-icon-use" href="#i-auto"/></svg>
+          <span id="theme-label" data-i18n="nav.theme_auto">Tự động</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Quantum Telemetry Studio -->
+  <main class="page">
+    <!-- Sleek Telemetry Subtitle & Spec Strip -->
+    <div class="hero-strip">
+      <p class="tagline" data-i18n="app.subtitle">Truyền file P2P hậu lượng tử từ một thiết bị đến nhiều thiết bị theo thời gian thực.</p>
+      <div class="spec-pills" aria-hidden="true">
+        <span class="spec-tag">X-WING · ML-KEM-768 + X25519</span>
+        <span class="spec-tag">WEBRTC P2P</span>
+        <span class="spec-tag">ZERO-STORAGE</span>
+      </div>
+    </div>
+
+    <!-- Context Banners (Sealed LAN Invite & Waiting Room) -->
+    <div class="banners">
+      <section id="radar-invite-banner" class="banner banner-accent hidden" role="alert">
+        <svg class="icon icon-lg"><use href="#i-radar"/></svg>
+        <p id="radar-invite-text"></p>
+        <div class="banner-actions">
+          <button id="btn-accept-invite" class="btn btn-primary btn-sm" type="button" data-i18n="radar.accept">Chấp nhận</button>
+          <button id="btn-decline-invite" class="btn btn-ghost btn-sm" type="button" data-i18n="radar.decline">Bỏ qua</button>
+        </div>
+      </section>
+
+      <section id="guest-waiting-banner" class="banner banner-warn hidden" role="status">
+        <span class="spinner spinner-warn"></span>
+        <div>
+          <strong data-i18n="waiting.knocking_title">Đang đợi Chủ phòng phê duyệt…</strong>
+          <p class="banner-sub" data-i18n="waiting.knocking_desc">Kênh mã hóa hậu lượng tử đã thiết lập. Chủ phòng sẽ đối chiếu mã SAS của bạn để duyệt vào.</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- 1. Hero Quantum Tether Deck (Optical QR Dock + Link Terminal + Tactical Actions) -->
+    <section class="box room-hero">
+      <div class="qr-column">
+        <div class="qr-dock">
+          <span class="qr-corner tl" aria-hidden="true"></span>
+          <span class="qr-corner tr" aria-hidden="true"></span>
+          <span class="qr-corner bl" aria-hidden="true"></span>
+          <span class="qr-corner br" aria-hidden="true"></span>
+          <div id="hero-qr-box" class="qr-frame" role="img" aria-label="QR Code"></div>
+          <span class="qr-scanline" aria-hidden="true"></span>
+        </div>
+        <label class="qr-key-toggle switch-control">
+          <input id="chk-include-key" type="checkbox" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span data-i18n="room.include_key">Đính kèm khóa #key trong QR &amp; Link</span>
+        </label>
+      </div>
+
+      <div class="room-main">
+        <div class="room-status-row">
+          <span id="room-status-spinner" class="spinner"></span>
+          <span id="room-status-icon" class="status-check hidden">
+            <svg class="icon"><use href="#i-shield-check"/></svg>
+          </span>
+          <span id="room-status-text" class="room-status-text" data-i18n="room.connecting">Đang khởi tạo phòng bảo mật…</span>
+          <div class="room-meta-chips">
+            <span id="room-role-badge" class="chip chip-accent">HOST</span>
+            <span id="room-epoch-badge" class="chip">Epoch #1</span>
+            <span id="room-ttl-badge" class="chip chip-amber hidden"></span>
+            <span id="room-pw-badge" class="chip chip-amber hidden" data-i18n="room.pw_on">Có mật khẩu</span>
+            <span id="room-approval-badge" class="chip chip-amber hidden" data-i18n="room.approval_on">Phòng chờ</span>
+            <span id="room-lock-badge" class="chip chip-danger hidden" data-i18n="room.locked">Đã khóa phòng</span>
+          </div>
+        </div>
+
+        <p class="room-share-hint" data-i18n="room.share_hint">Chia sẻ link hoặc quét mã QR trên thiết bị cần nhận / gửi file.</p>
+
+        <div class="terminal-cluster">
+          <div class="link-group">
+            <span class="link-prefix" aria-hidden="true">P2P://</span>
+            <input id="room-share-input" type="text" readonly aria-label="Room link">
+            <button id="btn-copy-room-link" class="link-copy-btn" type="button" data-i18n-title="room.copy_link">
+              <svg class="icon"><use id="copy-link-icon-use" href="#i-copy"/></svg>
+            </button>
+          </div>
+
+          <div id="network-target-bar" class="net-target-bar hidden">
+            <span class="net-target-label">
+              <svg class="icon accent-icon"><use href="#i-radar"/></svg>
+              <span data-i18n="room.net_label">IP mạng nội bộ (tự nhận diện):</span>
+            </span>
+            <select id="select-share-origin" class="net-select" aria-label="Network interface"></select>
+          </div>
+        </div>
+
+        <!-- Unified Quantum Action Bar -->
+        <div class="action-deck">
+          <div class="pill-bar">
+            <div class="split-pill">
+              <button id="btn-pick-files" class="pill-btn pill-primary split-left" type="button">
+                <svg class="icon"><use href="#i-plus"/></svg>
+                <span data-i18n="actions.send_files">Gửi file</span>
+              </button>
+              <button id="btn-pick-folder" class="pill-btn pill-primary split-right" type="button" data-i18n-title="actions.send_folder" aria-label="Send folder">
+                <svg class="icon"><use href="#i-folder"/></svg>
+              </button>
+            </div>
+
+            <button id="btn-security" class="pill-btn pill-tactical pill-sec hidden" type="button">
+              <svg class="icon"><use href="#i-shield"/></svg>
+              <span data-i18n="actions.security">Bảo mật</span>
+            </button>
+
+            <button id="btn-toggle-workspace" class="pill-btn pill-tactical pill-chat" type="button">
+              <svg class="icon"><use href="#i-chat"/></svg>
+              <span data-i18n="actions.chat_code">Chat &amp; Code</span>
+              <span id="feed-unread-badge" class="pill-badge hidden">0</span>
+            </button>
+          </div>
+
+          <div class="quick-tools">
+            <button id="btn-send-clipboard" class="tool-chip" type="button">
+              <svg class="icon"><use href="#i-clipboard"/></svg>
+              <span data-i18n="actions.send_clipboard">Gửi Clipboard</span>
+            </button>
+            <button id="btn-screen-share" class="tool-chip" type="button">
+              <svg class="icon"><use href="#i-screen"/></svg>
+              <span id="btn-screen-share-label" data-i18n="actions.screen_share">Chia sẻ màn hình</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. P2P Screen & Audio Theater (Only visible when streaming) -->
+    <section id="screen-panel" class="section-card screen-theater hidden">
+      <div class="section-head section-head-split">
+        <div class="section-head-left">
+          <svg class="icon accent-icon"><use href="#i-screen"/></svg>
+          <h2 class="section-title" data-i18n="screen.title">Phát trực tiếp Màn hình &amp; Âm thanh P2P</h2>
+          <span id="screen-source-label" class="chip chip-accent"></span>
+        </div>
+        <div class="screen-controls">
+          <div id="screen-stream-tabs" class="screen-tabs"></div>
+          <button id="btn-screen-pip" class="btn btn-ghost btn-sm" type="button">
+            <svg class="icon"><use href="#i-pip"/></svg>
+            <span data-i18n="screen.pip">PiP</span>
+          </button>
+          <button id="btn-screen-fullscreen" class="btn btn-ghost btn-sm" type="button">
+            <svg class="icon"><use href="#i-expand"/></svg>
+            <span data-i18n="screen.fullscreen">Toàn màn hình</span>
+          </button>
+        </div>
+      </div>
+      <div class="screen-video-wrap">
+        <video id="screen-video" autoplay playsinline controls></video>
+      </div>
+    </section>
+
+    <!-- 3. Bento Telemetry Row: LAN Radar + Active Room Devices -->
+    <div class="bento-grid">
+      <!-- LAN Radar Card -->
+      <section class="section-card radar-card">
+        <div class="section-head section-head-split">
+          <div class="section-head-left">
+            <span id="radar-orb" class="radar-dot active"></span>
+            <h2 class="section-title" data-i18n="radar.title">LAN Radar quanh đây</h2>
+            <span id="radar-count-badge" class="count-chip">0</span>
+          </div>
+          <label class="inline-switch switch-control">
+            <input id="chk-radar-visible" type="checkbox" checked>
+            <span class="switch-track" aria-hidden="true"></span>
+            <span data-i18n="profile.radar_label">Hiển thị trên LAN</span>
+          </label>
+        </div>
+        <div class="section-body">
+          <div class="radar-empty-wrap">
+            <div class="radar-scope" aria-hidden="true">
+              <span class="radar-ring r1"></span>
+              <span class="radar-ring r2"></span>
+              <span class="radar-sweep"></span>
+              <span class="radar-core"></span>
+            </div>
+            <div id="radar-empty-row" class="radar-idle-text" data-i18n="radar.scanning">
+              Đang quét mạng Wi-Fi/LAN… Mở Tether trên thiết bị khác cùng mạng để kết nối 1 chạm.
+            </div>
+          </div>
+          <div id="radar-peer-list" class="radar-grid hidden"></div>
+        </div>
+      </section>
+
+      <!-- Active Devices Card -->
+      <section class="section-card members-card">
+        <div class="section-head section-head-split">
+          <div class="section-head-left">
+            <svg class="icon cyan-icon"><use href="#i-users"/></svg>
+            <h2 class="section-title">
+              <span data-i18n="members.title">Thiết bị trong phòng</span>
+              <span id="members-count-text" class="count-inline">(1)</span>
+            </h2>
+          </div>
+        </div>
+        <div class="section-body flush">
+          <!-- Host Waiting Room Knock Requests -->
+          <div id="host-knocks-box" class="knocks-block hidden">
+            <div id="knocks-title" class="knocks-heading"></div>
+            <div id="knocks-list" class="row-list"></div>
+          </div>
+          <!-- Active Members Rows -->
+          <div id="members-list" class="row-list"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 4. Shared P2P Quantum File Vault -->
+    <section id="files-card" class="section-card vault-card">
+      <div class="section-head section-head-split">
+        <div class="section-head-left">
+          <svg class="icon accent-icon"><use href="#i-vault"/></svg>
+          <h2 class="section-title">
+            <span data-i18n="files.title">Kho File</span>
+            <span id="files-count-badge" class="count-inline">(0)</span>
+          </h2>
+        </div>
+        <div class="vault-head-right">
+          <button id="btn-save-location" class="save-loc-btn" type="button" data-i18n-title="save.btn_title">
+            <svg class="icon"><use href="#i-folder"/></svg>
+            <span id="save-location-label" data-i18n="save.btn_default">Nơi lưu: Mặc định</span>
+          </button>
+          <span class="kbd-hint" aria-hidden="true">DRAG &amp; DROP · CTRL+V</span>
+          <button id="btn-download-all-zip" class="btn btn-ghost btn-sm hidden" type="button">
+            <svg class="icon"><use href="#i-zip"/></svg>
+            <span data-i18n="files.download_all_zip">Tải tất cả (.ZIP)</span>
+          </button>
+        </div>
+      </div>
+      <div id="files-list" class="section-body flush"></div>
+    </section>
+
+    <!-- 5. E2EE Chat · Code · Clipboard · Screenshots (Collapsible Studio Drawer) -->
+    <section id="workspace-card" class="section-card workspace-card hidden">
+      <div class="section-head section-head-split">
+        <div class="section-head-left">
+          <svg class="icon cyan-icon"><use href="#i-chat"/></svg>
+          <h2 class="section-title" data-i18n="feed.title">Chat · Code · Clipboard · Ảnh dán</h2>
+        </div>
+        <button id="btn-close-workspace" class="btn btn-ghost btn-sm" type="button" data-i18n="feed.hide">Thu gọn</button>
+      </div>
+      <div class="section-body">
+        <div id="feed-list" class="feed-list"></div>
+
+        <form id="feed-form" class="composer">
+          <div class="composer-bar">
+            <div class="composer-modes">
+              <button id="btn-mode-chat" class="btn btn-ghost btn-sm mode-tab active" type="button">
+                <svg class="icon"><use href="#i-chat"/></svg>
+                <span data-i18n="feed.mode_chat">Tin nhắn</span>
+              </button>
+              <button id="btn-mode-code" class="btn btn-ghost btn-sm mode-tab" type="button">
+                <svg class="icon"><use href="#i-code"/></svg>
+                <span data-i18n="feed.mode_code">Đoạn Code</span>
+              </button>
+            </div>
+            <select id="select-code-lang" class="code-lang-select hidden" aria-label="Language">
+              <option value="auto">Auto Detect</option>
+              <option value="javascript">JavaScript</option>
+              <option value="typescript">TypeScript</option>
+              <option value="python">Python</option>
+              <option value="rust">Rust</option>
+              <option value="go">Go</option>
+              <option value="json">JSON</option>
+              <option value="html">HTML / XML</option>
+              <option value="css">CSS</option>
+              <option value="bash">Bash / PowerShell</option>
+              <option value="sql">SQL</option>
+            </select>
+          </div>
+          <div class="composer-input-row">
+            <textarea id="feed-input" rows="2" data-i18n-placeholder="feed.placeholder_chat"></textarea>
+            <button type="submit" class="btn btn-primary" data-i18n-title="feed.send">
+              <svg class="icon"><use href="#i-send"/></svg>
+              <span data-i18n="feed.send">Gửi</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- Calm Cryptographic Privacy Footer -->
+    <footer class="footer">
+      <svg class="icon accent-icon"><use href="#i-lock"/></svg>
+      <span data-i18n="footer.privacy">File, tin nhắn và màn hình đi thẳng giữa các thiết bị với mã hóa hậu lượng tử (X-Wing ML-KEM-768 + X25519). Không lưu trữ trên máy chủ.</span>
+    </footer>
+  </main>
+
+  <!-- Modal 1: Join Existing Room -->
+  <div id="modal-join" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="room.join_modal_title">Tham gia phòng có sẵn</h3>
+        <button type="button" class="icon-close-btn" data-close-modal="modal-join" aria-label="Close">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <p class="modal-desc" data-i18n="room.join_desc">Dán đường dẫn phòng đầy đủ (kèm #key) hoặc mã slug phòng.</p>
+      <form id="join-room-form">
+        <div class="form-field">
+          <input id="input-join-room" type="text" data-i18n-placeholder="room.join_placeholder" autocomplete="off" required>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-join" data-i18n="sec.close">Đóng</button>
+          <button type="submit" class="btn btn-primary" data-i18n="room.join_btn">Vào phòng</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 2: Host Security Policy Controls -->
+  <div id="modal-security" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="sec.modal_title">Chính sách Bảo mật Phòng (Host)</h3>
+        <button type="button" class="icon-close-btn" data-close-modal="modal-security" aria-label="Close">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+
+      <form id="security-form">
+        <div class="form-field">
+          <label class="check-label">
+            <input id="sec-require-approval" type="checkbox">
+            <span data-i18n="sec.require_approval">Phòng chờ (Knock-to-Join — Host phải duyệt khách mới)</span>
+          </label>
+        </div>
+
+        <div class="form-field">
+          <label class="check-label">
+            <input id="sec-locked" type="checkbox">
+            <span data-i18n="sec.locked">Khóa phòng (Chặn mọi người mới tham gia)</span>
+          </label>
+        </div>
+
+        <div class="form-field">
+          <label for="sec-password" data-i18n="sec.password_label">Mật khẩu phòng (PBKDF2-SHA256 · 210.000 vòng)</label>
+          <input id="sec-password" type="password" data-i18n-placeholder="sec.password_placeholder" autocomplete="new-password">
+          <label class="check-label check-sub">
+            <input id="sec-clear-password" type="checkbox">
+            <span data-i18n="sec.clear_password">Gỡ mật khẩu hiện tại</span>
+          </label>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="sec-max-downloads" data-i18n="sec.max_downloads">Giới hạn lượt tải mỗi file</label>
+            <input id="sec-max-downloads" type="number" min="0" max="1000" value="0">
+          </div>
+          <div class="form-field">
+            <label for="sec-max-members" data-i18n="sec.max_members">Số thiết bị tối đa</label>
+            <input id="sec-max-members" type="number" min="2" max="256" value="50">
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="sec-ttl" data-i18n="sec.ttl_label">Hẹn giờ tự hủy phòng (TTL)</label>
+          <select id="sec-ttl">
+            <option value="keep" data-i18n="sec.ttl_keep">Giữ nguyên hiện tại</option>
+            <option value="none" data-i18n="sec.ttl_none">Không tự hủy (Vô thời hạn)</option>
+            <option value="900" data-i18n="sec.ttl_15m">15 phút</option>
+            <option value="3600" data-i18n="sec.ttl_1h">1 giờ</option>
+            <option value="21600" data-i18n="sec.ttl_6h">6 giờ</option>
+            <option value="86400" data-i18n="sec.ttl_24h">24 giờ</option>
+          </select>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-security" data-i18n="sec.close">Đóng</button>
+          <button type="submit" class="btn btn-primary" data-i18n="sec.apply">Áp dụng</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 3: PBKDF2 Room Password Prompt -->
+  <div id="modal-password" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="pw.modal_title">Phòng yêu cầu Mật khẩu E2EE</h3>
+        <button type="button" class="icon-close-btn" data-close-modal="modal-password" aria-label="Close">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <p class="modal-desc" data-i18n="pw.desc">Xác thực Challenge-Response PBKDF2 trực tiếp với Chủ phòng.</p>
+      <form id="pw-form">
+        <div class="form-field">
+          <input id="input-room-password" type="password" data-i18n-placeholder="pw.placeholder" required autocomplete="current-password">
+          <div id="pw-error-msg" class="field-error hidden" data-i18n="pw.invalid">Mật khẩu không đúng, vui lòng thử lại!</div>
+        </div>
+        <div class="modal-foot">
+          <button type="submit" class="btn btn-primary" data-i18n="pw.submit">Mở khóa vào phòng</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 4: Live P2P Media / Code / PDF Preview -->
+  <div id="modal-preview" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3 id="preview-title" data-i18n="preview.modal_title">Xem trực tiếp P2P trước khi tải</h3>
+        <button type="button" class="icon-close-btn" data-close-modal="modal-preview" aria-label="Close">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div id="preview-meta-note" class="preview-note hidden"></div>
+      <div id="preview-body" class="preview-stage"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close-modal="modal-preview" data-i18n="sec.close">Đóng</button>
+        <button id="btn-preview-copy-image" type="button" class="btn btn-ghost hidden">
+          <svg class="icon"><use id="preview-copy-icon-use" href="#i-copy"/></svg>
+          <span data-i18n="preview.copy_image">Sao chép ảnh</span>
+        </button>
+        <button id="btn-preview-download" type="button" class="btn btn-primary">
+          <svg class="icon"><use href="#i-download"/></svg>
+          <span data-i18n="preview.download_full">Tải trọn file</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 5: Download Save Location Settings -->
+  <div id="modal-save-location" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="save.modal_title">Cài đặt nơi lưu file</h3>
+        <button type="button" class="icon-close-btn" data-close-modal="modal-save-location" aria-label="Close">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <p class="modal-desc" data-i18n="save.modal_desc">Chọn cách lưu file tải về trên thiết bị này. Cài đặt được nhớ tự động cho các lần sau.</p>
+
+      <div id="save-unsupported-note" class="save-notice hidden">
+        <span data-i18n="save.unsupported_hint">Trình duyệt hoặc kết nối HTTP LAN hiện tại không cho chọn thư mục trực tiếp (chỉ hỗ trợ trên Chrome/Edge qua localhost hoặc HTTPS). File tải về sẽ nằm trong thư mục Tải về mặc định (iPhone: App Tệp → Tải về).</span>
+      </div>
+
+      <div class="save-option-list">
+        <label id="save-opt-folder-card" class="save-option-card">
+          <input id="radio-save-folder" type="radio" name="save-mode" value="folder">
+          <div class="save-option-body">
+            <div class="save-option-title" data-i18n="save.mode_folder_title">Lưu thẳng vào thư mục tự chọn</div>
+            <div class="save-option-sub" data-i18n="save.mode_folder_desc">Ghi trực tiếp xuống ổ đĩa, giữ nguyên cấu trúc thư mục con và không cần chọn lại mỗi lần tải.</div>
+            <div class="save-folder-row">
+              <span id="save-folder-name-pill" class="chip" data-i18n="save.no_folder">Chưa chọn thư mục</span>
+              <button id="btn-pick-save-dir" type="button" class="btn btn-primary btn-sm">
+                <svg class="icon"><use href="#i-folder"/></svg>
+                <span data-i18n="save.pick_folder">Chọn thư mục…</span>
+              </button>
+              <button id="btn-clear-save-dir" type="button" class="btn btn-ghost btn-sm hidden" data-i18n="save.reset_folder">Gỡ</button>
+            </div>
+          </div>
+        </label>
+
+        <label id="save-opt-ask-card" class="save-option-card">
+          <input id="radio-save-ask" type="radio" name="save-mode" value="ask">
+          <div class="save-option-body">
+            <div class="save-option-title" data-i18n="save.mode_ask_title">Hỏi nơi lưu mỗi lần tải (Save As)</div>
+            <div class="save-option-sub" data-i18n="save.mode_ask_desc">Mở hộp thoại chọn thư mục và tên file trước khi bắt đầu tải bất kỳ file nào.</div>
+          </div>
+        </label>
+
+        <label id="save-opt-default-card" class="save-option-card">
+          <input id="radio-save-default" type="radio" name="save-mode" value="default" checked>
+          <div class="save-option-body">
+            <div class="save-option-title" data-i18n="save.mode_default_title">Thư mục mặc định của trình duyệt</div>
+            <div class="save-option-sub" data-i18n="save.mode_default_desc">Tải 1 chạm vào thư mục Downloads mặc định (file ≥ 100 MB tự hỏi nơi lưu để tiết kiệm RAM).</div>
+          </div>
+        </label>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary" data-close-modal="modal-save-location" data-i18n="sec.close">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

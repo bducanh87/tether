@@ -1,0 +1,26 @@
+1 ICON "tether.ico"
+
+1 VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+FILEOS          0x40004
+FILETYPE        0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName",      "Tether"
+      VALUE "FileDescription",  "Tether - Post-Quantum P2P E2EE File Transfer & Live Workspace"
+      VALUE "FileVersion",      "1.0.0.0"
+      VALUE "InternalName",     "tether"
+      VALUE "OriginalFilename", "tether.exe"
+      VALUE "ProductName",      "Tether"
+      VALUE "ProductVersion",   "1.0.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

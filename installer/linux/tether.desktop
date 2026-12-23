@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Tether
+GenericName=P2P E2EE File Transfer
+Comment=Post-Quantum P2P E2EE File Transfer & Live Workspace
+Exec=tether --app
+Icon=tether
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+Keywords=p2p;file;transfer;share;e2ee;webrtc;lan;airdrop;
+StartupNotify=true

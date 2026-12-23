@@ -1,0 +1,85 @@
+services:
+  tether:
+    build: .
+    container_name: tether
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 1.0
+    ports:
+      - "54321:54321"
+    environment:
+      TETHER_HOST: "0.0.0.0"
+      TETHER_PORT: "54321"
+      TETHER_PUBLIC_URL: "${TETHER_PUBLIC_URL:-}"
+      TETHER_TRUST_PROXY: "${TETHER_TRUST_PROXY:-false}"
+      TETHER_TURN_HOST: "${TETHER_TURN_HOST:-}"
+      TETHER_TURN_PORT: "${TETHER_TURN_PORT:-3478}"
+      TETHER_TURN_SECRET: "${TETHER_TURN_SECRET:-}"
+
+  # Optional Coturn TURN relay for strict symmetric-NAT corporate firewalls (activate with `--profile turn`)
+  coturn:
+    image: coturn/coturn:4.6.2-alpine
+    container_name: tether-coturn
+    profiles: ["turn"]
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TETHER_TURN_SECRET: "${TETHER_TURN_SECRET:-}"
+      TETHER_TURN_PORT: "${TETHER_TURN_PORT:-3478}"
+      TETHER_DOMAIN: "${TETHER_DOMAIN:-tether.local}"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ -z "$$TETHER_TURN_SECRET" ]; then
+          echo "ERROR: Set TETHER_TURN_SECRET in .env before enabling --profile turn" >&2
+          exit 1
+        fi
+        exec turnserver -n --log-file=stdout \
+          --listening-port="$$TETHER_TURN_PORT" \
+          --fingerprint --use-auth-secret \
+          --static-auth-secret="$$TETHER_TURN_SECRET" \
+          --realm="$$TETHER_DOMAIN" \
+          --no-cli --no-tls --no-dtls \
+          --no-multicast-peers --no-loopback-peers \
+          --denied-peer-ip=0.0.0.0-0.255.255.255 \
+          --denied-peer-ip=10.0.0.0-10.255.255.255 \
+          --denied-peer-ip=100.64.0.0-100.127.255.255 \
+          --denied-peer-ip=127.0.0.0-127.255.255.255 \
+          --denied-peer-ip=169.254.0.0-169.254.255.255 \
+          --denied-peer-ip=172.16.0.0-172.31.255.255 \
+          --denied-peer-ip=192.168.0.0-192.168.255.255 \
+          --denied-peer-ip=::1 \
+          --denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255 \
+          --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff \
+          --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+
+  # Optional Caddy automatic HTTPS reverse proxy (activate with `--profile https`)
+  caddy:
+    image: caddy:2-alpine
+    container_name: tether-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      - tether
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      TETHER_DOMAIN: "${TETHER_DOMAIN:-localhost}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

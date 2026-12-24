@@ -272,6 +272,39 @@ function createMockDcPair({ dropAfterFrames = Infinity } = {}) {
   return [a, b];
 }
 
+test('Paused transfers hold file chunks until resume without triggering a stall', async () => {
+  const roomKeyBytes = nodeCrypto.randomBytes(32);
+  const a = new PeerLinkHandshake({ initiator: true, localId: 'a', remoteId: 'b', roomKeyBytes });
+  const b = new PeerLinkHandshake({ initiator: false, localId: 'b', remoteId: 'a', roomKeyBytes });
+  b.verifyInitiatorConfirm(await a.acceptAccept(await b.acceptHello(a.createHello())));
+  const [tx, rx] = createMockDcPair();
+  const txCipher = await a.deriveTransferChannel('xf_pause', 'sender');
+  const rxCipher = await b.deriveTransferChannel('xf_pause', 'receiver');
+  const blob = new Blob([nodeCrypto.randomBytes(128 * 1024)]);
+  const chunks = [];
+  let paused = true;
+  const result = Promise.all([
+    serveOutgoingFile({ dc: tx, cipher: txCipher, blob, isPaused: () => paused }),
+    receiveTransferAttempt({
+      dc: rx, cipher: rxCipher,
+      sink: {
+        mode: 'fs',
+        async write(chunk) { chunks.push(chunk); },
+        async close() { return new Blob(chunks); },
+      },
+      hasher: new StreamingSha256(),
+      fileMeta: { id: 'pause', name: 'paused.bin', size: blob.size },
+      stallMs: 400, isQueuedFn: () => paused, sendResumeOffsetRequest: async () => {},
+    }),
+  ]);
+  await new Promise(resolve => setTimeout(resolve, 650));
+  paused = false;
+  assert.equal(chunks.length, 0);
+  const [sent, received] = await result;
+  assert.equal(sent.sha256, received.sha256);
+  assert.equal(received.size, blob.size);
+});
+
 test('TH03 Transfer Engine: Mid-stream Drop Auto-Resume into same Sink/Hasher + Stall Watchdog', async () => {
   const roomKey = new Uint8Array(nodeCrypto.randomBytes(32));
   const senderHs = new PeerLinkHandshake({ initiator: true, localId: 'p_send', remoteId: 'p_recv', roomKeyBytes: roomKey });

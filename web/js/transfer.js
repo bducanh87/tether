@@ -66,6 +66,7 @@ export async function serveOutgoingFile({
   maxMessageSize = 65536,
   onProgress,
   signal,
+  isPaused = () => false,
 }) {
   dc.binaryType = 'arraybuffer';
   dc.bufferedAmountLowThreshold = SCTP_LOW_WATER;
@@ -173,6 +174,9 @@ export async function serveOutgoingFile({
     let sub = 0;
     while (sub < sliceBytes.length) {
       if (remoteError) throw remoteError;
+      while (!remoteError && isPaused()) {
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
       while (
         !remoteError &&
         (dc.bufferedAmount > SCTP_HIGH_WATER || (pos + sub) - ackedBytes >= CREDIT_WINDOW)

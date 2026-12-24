@@ -20,6 +20,10 @@ const JS_HIGHLIGHT: &str = include_str!("../web/js/highlight.js");
 const JS_SINK: &str = include_str!("../web/js/sink.js");
 const JS_TRANSFER: &str = include_str!("../web/js/transfer.js");
 const JS_ROOM: &str = include_str!("../web/js/room.js");
+const JS_SCREEN: &str = include_str!("../web/js/screen.js");
+const JS_CALL: &str = include_str!("../web/js/call.js");
+const JS_MEETING: &str = include_str!("../web/js/meeting.js");
+const JS_PRESENTATION: &str = include_str!("../web/js/presentation.js");
 const JS_APP: &str = include_str!("../web/js/app.js");
 
 static BUILD_ETAG: OnceLock<String> = OnceLock::new();
@@ -42,6 +46,10 @@ pub fn asset_etag() -> &'static str {
             JS_SINK,
             JS_TRANSFER,
             JS_ROOM,
+            JS_SCREEN,
+            JS_CALL,
+            JS_MEETING,
+            JS_PRESENTATION,
             JS_APP,
         ] {
             h.update(part.as_bytes());
@@ -222,6 +230,18 @@ pub async fn serve_static_path(path: &str, headers: HeaderMap) -> Response {
             "public, max-age=300, stale-while-revalidate=86400",
             false,
             JS_TRANSFER,
+        ),
+        "js/call.js" | "js/meeting.js" | "js/presentation.js" | "js/screen.js" => respond_asset(
+            &headers,
+            "application/javascript; charset=utf-8",
+            "public, max-age=300, stale-while-revalidate=86400",
+            false,
+            match p {
+                "js/call.js" => JS_CALL,
+                "js/meeting.js" => JS_MEETING,
+                "js/presentation.js" => JS_PRESENTATION,
+                _ => JS_SCREEN,
+            },
         ),
         "js/room.js" => respond_asset(
             &headers,

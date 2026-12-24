@@ -9,7 +9,7 @@ set -euo pipefail
 
 BIN_PATH="${1:?Provide path to compiled static linux x86_64 tether binary}"
 OUT_DIR="${2:?Provide output directory}"
-VERSION="${3:-1.0.0}"
+VERSION="${3:-1.2.5}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -40,6 +40,7 @@ chmod 644 "$DEB_ROOT/usr/share/applications/tether.desktop"
 install -m 644 "$SCRIPT_DIR/tether.service" "$DEB_ROOT/lib/systemd/system/tether.service"
 install -m 644 "$SCRIPT_DIR/tether.env" "$DEB_ROOT/etc/default/tether"
 [ -f "$README_PATH" ] && install -m 644 "$README_PATH" "$DEB_ROOT/usr/share/doc/tether/README.md"
+install -Dm644 -t "$DEB_ROOT/usr/share/doc/tether/docs/screenshots" "$ROOT_DIR"/docs/screenshots/*.png
 
 INSTALLED_KB="$(du -sk "$DEB_ROOT" | awk '{print $1}')"
 
@@ -113,6 +114,7 @@ install -m 644 "$SCRIPT_DIR/tether.desktop" "$TAR_DIR/tether.desktop"
 install -m 644 "$SCRIPT_DIR/tether.service" "$TAR_DIR/tether.service"
 install -m 644 "$SCRIPT_DIR/tether.env" "$TAR_DIR/tether.env"
 [ -f "$README_PATH" ] && install -m 644 "$README_PATH" "$TAR_DIR/README.md"
+install -Dm644 -t "$TAR_DIR/docs/screenshots" "$ROOT_DIR"/docs/screenshots/*.png
 
 cat > "$TAR_DIR/README-LINUX.txt" <<EOF
 Tether v${VERSION} for Linux (x86_64 Static Binary - zero glibc/musl dependency)

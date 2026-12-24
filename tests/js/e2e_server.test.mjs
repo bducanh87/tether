@@ -122,7 +122,7 @@ test('Live Binary E2E: Embedded Assets, ETag/CSP, Sealed LAN Radar & Automatic H
   const health = await waitForHealth(baseUrl);
   assert.equal(health.status, 'ok');
 
-  // 1. Verify all 14 embedded assets + ETag 304 + CSP + Room Shell X-Robots-Tag
+  // 1. Verify embedded assets + ETag 304 + CSP + Room Shell X-Robots-Tag
   const assetPaths = [
     '/',
     '/r/alpha-bravo-charlie',
@@ -139,6 +139,10 @@ test('Live Binary E2E: Embedded Assets, ETag/CSP, Sealed LAN Radar & Automatic H
     '/js/sink.js',
     '/js/transfer.js',
     '/js/room.js',
+    '/js/screen.js',
+    '/js/call.js',
+    '/js/meeting.js',
+    '/js/presentation.js',
     '/js/app.js',
   ];
 

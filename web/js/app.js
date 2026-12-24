@@ -3,14 +3,16 @@
 // Post-Quantum Hybrid X-Wing (ML-KEM-768 + X25519) E2EE, Automatic Host Failover,
 // AirDrop LAN Radar, Recursive Folder Drop, Ctrl+V Paste, Live Preview, Screen Share & ZIP Builder.
 
-import { TetherClient } from './room.js';
+import { TetherClient } from './room.js?v=1.2.5';
+import { ScreenMonitor } from './screen.js?v=1.2.5';
+import { Meeting } from './meeting.js?v=1.2.5';
 import {
   t,
   applyI18nToDom,
   applyThemeToDom,
   toggleLang,
   toggleTheme,
-} from './i18n.js';
+} from './i18n.js?v=1.2.5';
 import { renderQrSvg } from './qr.js';
 import { buildZipBlob } from './zip.js';
 import {
@@ -35,6 +37,8 @@ import {
 } from './highlight.js';
 
 const client = new TetherClient();
+const monitor = new ScreenMonitor(client, renderMetrics);
+let meeting;
 
 const activeDownloads = new Map();
 let pendingRadarInvite = null;
@@ -483,10 +487,18 @@ function renderTopBarAndRoomHero() {
   const statusText = document.getElementById('room-status-text');
 
   const peerCount = client.members.size;
+  for (const selector of ['.qr-column', '.terminal-cluster', '.room-share-hint', '.room-meta-chips']) {
+    document.querySelector(selector).classList.toggle('hidden', !inRoom);
+  }
+  if (!inRoom) {
+    document.getElementById('hero-qr-box').replaceChildren();
+    const input = document.getElementById('room-share-input');
+    input.value = input.title = lastRenderedQrUrl = '';
+  }
   if (!inRoom || !client.wsConnected) {
-    spinner.classList.remove('hidden');
+    spinner.classList.toggle('hidden', !inRoom);
     statusIcon.classList.add('hidden');
-    statusText.textContent = t('room.connecting');
+    statusText.textContent = t(inRoom ? 'room.connecting' : 'room.left');
   } else if (peerCount <= 1) {
     spinner.classList.remove('hidden');
     statusIcon.classList.add('hidden');
@@ -1294,15 +1306,71 @@ function renderFeed() {
   list.scrollTop = list.scrollHeight;
 }
 
+function renderMetrics(rows) {
+  const panel = document.getElementById('screen-metrics');
+  panel.replaceChildren();
+  if (!rows.length) panel.textContent = t('screen.wait');
+  for (const { peer, outbound, stats, unsupported } of rows) {
+    const line = document.createElement('div');
+    const name = client.members.get(peer)?.name || 'Peer';
+    const parts = [
+      t(outbound ? 'screen.sent' : 'screen.received') + ' ' + name,
+      stats.width ? stats.width + '×' + stats.height : '—',
+      (stats.fps ?? '—') + ' FPS',
+      stats.bps == null ? '— Mbps' : (stats.bps / 1e6).toFixed(2) + ' Mbps',
+      'RTT ' + (stats.rtt ?? '—') + ' ms',
+      t('screen.loss') + ' ' + (stats.loss == null ? '—' : (stats.loss * 100).toFixed(1)) + '%',
+    ];
+    if (unsupported) parts.push(t('screen.unsupported'));
+    for (const part of parts) {
+      const span = document.createElement('span');
+      span.textContent = part;
+      line.append(span);
+    }
+    panel.append(line);
+  }
+}
+
+function toggleScreenSettings(open) {
+  document.getElementById('screen-settings').classList.toggle('hidden', !open);
+  document.getElementById('btn-screen-settings').setAttribute('aria-expanded', String(open));
+}
+
+function bindQuality() {
+  const height = document.getElementById('screen-resolution');
+  const fps = document.getElementById('screen-fps');
+  const update = () => {
+    monitor.configure(Number(height.value), Number(fps.value));
+    const hint = document.getElementById('screen-hint');
+    hint.dataset.i18n = monitor.height ? 'screen.fixed' : 'screen.adaptive';
+    hint.textContent = t(hint.dataset.i18n);
+  };
+  for (const select of [height, fps]) {
+    try {
+      const value = localStorage.getItem('tether.' + select.id);
+      if ([...select.options].some(opt => opt.value === value)) select.value = value;
+    } catch {}
+    select.addEventListener('change', () => {
+      try { localStorage.setItem('tether.' + select.id, select.value); } catch {}
+      update();
+    });
+  }
+  update();
+  document.getElementById('btn-screen-settings').addEventListener('click', ev => {
+    toggleScreenSettings(ev.currentTarget.getAttribute('aria-expanded') !== 'true');
+  });
+}
+
 function renderScreenShare() {
   const panel = document.getElementById('screen-panel');
-  const video = document.getElementById('screen-video');
   const tabs = document.getElementById('screen-stream-tabs');
   const sourceLabel = document.getElementById('screen-source-label');
   const shareBtn = document.getElementById('btn-screen-share');
   const shareBtnLabel = document.getElementById('btn-screen-share-label');
 
   const isSharingLocal = Boolean(client.localScreenStream);
+  if (isSharingLocal && !shareBtn.classList.contains('active-danger')) toggleScreenSettings(true);
+  monitor.refresh();
   shareBtn.classList.toggle('active-danger', isSharingLocal);
   const labelKey = isSharingLocal ? 'actions.stop_screen' : 'actions.screen_share';
   shareBtnLabel.setAttribute('data-i18n', labelKey);
@@ -1329,8 +1397,8 @@ function renderScreenShare() {
 
   if (!sources.length) {
     panel.classList.add('hidden');
-    video.srcObject = null;
     selectedScreenSourceId = null;
+    meeting?.select(null);
     return;
   }
 
@@ -1341,12 +1409,8 @@ function renderScreenShare() {
   }
 
   const active = sources.find((s) => s.id === selectedScreenSourceId) || sources[0];
+  meeting?.select(active);
   sourceLabel.textContent = active.label;
-  if (video.srcObject !== active.stream) {
-    video.srcObject = active.stream;
-    video.muted = active.muted;
-    video.play().catch(() => {});
-  }
 
   tabs.innerHTML = '';
   if (sources.length > 1) {
@@ -1380,6 +1444,8 @@ function renderAll() {
 // ============================================================================
 
 function bindDomEvents() {
+  bindQuality();
+  document.getElementById('btn-resume').addEventListener('click', () => client.setTransfersPaused(false));
   // Language & Auto/Dark/Light Theme
   document.getElementById('btn-lang').addEventListener('click', () => {
     toggleLang();
@@ -1736,11 +1802,6 @@ function bindDomEvents() {
     }
   });
 
-  document.getElementById('btn-screen-fullscreen').addEventListener('click', () => {
-    const vid = document.getElementById('screen-video');
-    vid.requestFullscreen?.().catch(() => {});
-  });
-
   document.getElementById('btn-screen-pip').addEventListener('click', () => {
     const vid = document.getElementById('screen-video');
     if (document.pictureInPictureElement) {
@@ -1792,6 +1853,63 @@ function bindDomEvents() {
     }
 
     await client.sendWorkspaceItem({ kind, text: raw, lang });
+  });
+}
+
+function bindDesktop() {
+  // Tray status only needs counts and flags. The separate Windows consent
+  // prompt receives the requesting peer's display name and SAS.
+  const bridge = window.chrome?.webview;
+  let previous = '';
+  const sync = () => {
+    document.getElementById('paused-banner').classList.toggle('hidden', !client.transfersPaused);
+    if (!bridge) return;
+    const state = {
+      room: Boolean(client.roomId && client.admitted),
+      online: client.wsConnected,
+      members: client.members.size,
+      sharing: Boolean(client.localScreenStream),
+      transfers: client.activeOutgoingCount + client.activeIncomingCount,
+      paused: client.transfersPaused,
+      microphone: !!meeting.local.audio,
+      camera: !!meeting.local.video,
+      recording: !!meeting.recording,
+    };
+    const key = JSON.stringify(state);
+    if (key !== previous) {
+      bridge.postMessage(state);
+      previous = key;
+    }
+  };
+  for (const name of ['state-updated', 'ws-status', 'room-changed', 'screen-updated', 'transfer-activity', 'meeting-activity']) {
+    client.addEventListener(name, sync);
+  }
+  sync();
+  bridge?.addEventListener('message', ({ data }) => {
+    switch (data) {
+      case 'settings':
+        toggleScreenSettings(true);
+        document.getElementById('screen-resolution').focus();
+        break;
+      case 'qr':
+        if (client.roomId) document.getElementById('hero-qr-box').scrollIntoView({ block: 'center' });
+        break;
+      case 'copy':
+        if (client.roomId) document.getElementById('btn-copy-room-link').click();
+        break;
+      case 'stop-screen': client.stopScreenShare(); break;
+      case 'stop-mic': meeting.stopDevice('audio'); break;
+      case 'stop-camera': meeting.stopDevice('video'); break;
+      case 'stop-recording': meeting.stopRecording(); break;
+      case 'pause': client.setTransfersPaused(true); break;
+      case 'resume': client.setTransfersPaused(false); break;
+      case 'leave':
+        for (const download of activeDownloads.values()) download.abortController.abort();
+        client.leaveRoom();
+        setWorkspaceOpen(false);
+        closeModal('modal-preview');
+        break;
+    }
   });
 }
 
@@ -1884,7 +2002,9 @@ async function init() {
   applyThemeToDom();
   applyI18nToDom();
   bindDomEvents();
+  meeting = new Meeting(client, showToast);
   bindClientEvents();
+  bindDesktop();
 
   // Restore persisted download folder preference (IndexedDB FileSystemDirectoryHandle)
   loadDirectoryHandlePref()
@@ -1924,7 +2044,7 @@ async function init() {
   });
 
   window.addEventListener('beforeunload', (ev) => {
-    if (client.isBusy || activeDownloads.size > 0 || zipInProgress) {
+    if (client.isBusy || meeting.busy || activeDownloads.size > 0 || zipInProgress) {
       ev.preventDefault();
       ev.returnValue = '';
     }

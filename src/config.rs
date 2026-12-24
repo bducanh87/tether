@@ -304,7 +304,7 @@ OPTIONS:
     -H, --host <IP>            Bind address (default: 0.0.0.0, env: TETHER_HOST)
         --public-url <URL>     Canonical domain/URL for QR & share links (env: TETHER_PUBLIC_URL)
         --open                 Open Tether in the default web browser on start
-        --app                  Launch Tether in a frameless desktop app window (Edge/Chrome)
+        --app                  Open Tether in a desktop window (Windows: restore from tray)
         --no-lan-radar         Disable AirDrop-style local network radar presence (env: TETHER_LAN_RADAR=false)
         --trust-proxy          Trust reverse-proxy client IP headers (env: TETHER_TRUST_PROXY=true)
         --max-ws <COUNT>       Max simultaneous WebSocket clients (default: 10000, env: TETHER_MAX_WS)

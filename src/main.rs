@@ -3,6 +3,8 @@
 mod assets;
 mod config;
 mod signaling;
+#[cfg(windows)]
+mod tray;
 
 use axum::{
     extract::{ConnectInfo, Path, Request, State},
@@ -145,6 +147,15 @@ async fn main() {
         }
     };
 
+    #[cfg(windows)]
+    let _instance = match tray::claim(cfg.port, cfg.open_browser && !cfg.app_window).await {
+        Ok(Some(handle)) => handle,
+        Ok(None) => return,
+        Err(err) => {
+            eprintln!("Cannot initialize the Tether desktop session: {err}");
+            std::process::exit(1);
+        }
+    };
     let bind_addr = SocketAddr::new(cfg.host, cfg.port);
     let local_url = format!("http://localhost:{}", cfg.port);
     let lan_ifaces = signaling::discover_lan_interfaces(cfg.port);
@@ -172,6 +183,7 @@ async fn main() {
     let listener = match tokio::net::TcpListener::bind(bind_addr).await {
         Ok(l) => l,
         Err(e) => {
+            #[cfg(not(windows))]
             if (should_app || should_open) && e.kind() == std::io::ErrorKind::AddrInUse {
                 println!("Tether is already running on {local_url} — opening UI...");
                 launch_ui(&local_url, should_app);
@@ -207,7 +219,7 @@ async fn main() {
     println!("  Press Ctrl+C to stop.");
     println!("============================================================");
 
-    if should_app || should_open {
+    if (should_app || should_open) && !(cfg!(windows) && should_app) {
         let u = local_url.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -219,7 +231,10 @@ async fn main() {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
+    .with_graceful_shutdown(async move {
+        #[cfg(windows)]
+        tray::wait_for_exit(bind_addr.port(), should_app).await;
+        #[cfg(not(windows))]
         let _ = tokio::signal::ctrl_c().await;
         println!("\nShutting down Tether...");
     });

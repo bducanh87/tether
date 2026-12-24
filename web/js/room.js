@@ -29,7 +29,7 @@ import {
   TransferError,
   serveOutgoingPreview,
   receiveIncomingPreview,
-} from './transfer.js';
+} from './transfer.js?v=1.2.5';
 
 const OUTGOING_CAP = 5;
 const OUTGOING_QUEUE_MAX = 64;
@@ -183,6 +183,7 @@ export class TetherClient extends EventTarget {
     this.activeOutgoingCount = 0;
     this.outgoingQueue = [];
     this.activeIncomingCount = 0;
+    this.transfersPaused = false;
     this._incomingTransferStatus = new Map(); // xferId -> { queued, onStatus }
     this._globalPwFails = [];
 
@@ -427,7 +428,9 @@ export class TetherClient extends EventTarget {
   }
 
   leaveRoom(resetUrl = true) {
+    this.emit('room-leaving');
     this.stopScreenShare();
+    this.transfersPaused = false;
     for (const ctx of this.peers.values()) {
       ctx.close();
     }
@@ -672,6 +675,12 @@ export class TetherClient extends EventTarget {
   // 4. Downloading & Live-Previewing Files Over E2EE Channels
   // ==========================================================================
 
+  setTransfersPaused(paused) {
+    this.transfersPaused = paused;
+    this.#broadcastControl({ t: 'transfer-pause', paused });
+    this.emit('transfer-activity');
+  }
+
   async downloadFile(fileId, { autoTriggerSave = true, fileHandle = null, onProgress, onStatus, signal } = {}) {
     const meta = this.catalog.get(fileId);
     if (!meta) throw new Error('File no longer available');
@@ -704,6 +713,7 @@ export class TetherClient extends EventTarget {
     const startedAt = performance.now();
 
     this.activeIncomingCount++;
+    this.emit('transfer-activity');
     try {
       for (let attempt = 0; attempt <= AUTO_RESUME_DELAYS_MS.length; attempt++) {
         if (signal?.aborted) {
@@ -744,8 +754,9 @@ export class TetherClient extends EventTarget {
               onProgress?.(p);
             },
             signal,
-            isQueuedFn: () => statusEntry.queued,
+            isQueuedFn: () => statusEntry.queued || this.transfersPaused || peerCtx.transfersPaused,
             sendResumeOffsetRequest: async (offset) => {
+              if (this.transfersPaused) await peerCtx.sendControl({ t: 'transfer-pause', paused: true });
               await peerCtx.sendControl({
                 t: 'xfer-get',
                 xferId,
@@ -790,6 +801,7 @@ export class TetherClient extends EventTarget {
       throw err;
     } finally {
       this.activeIncomingCount = Math.max(0, this.activeIncomingCount - 1);
+      this.emit('transfer-activity');
     }
   }
 
@@ -838,23 +850,36 @@ export class TetherClient extends EventTarget {
     }
     this.stopScreenShare();
 
+    const room = this.roomId;
     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 30, max: 60 } },
+      video: { frameRate: { ideal: 60, max: 60 } },
       audio: withAudio,
     });
+    if (room !== this.roomId) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
     this.localScreenStream = stream;
+    const video = stream.getVideoTracks()[0];
+    if (video && 'contentHint' in video) video.contentHint = 'detail';
+    for (const event of ['mute', 'unmute']) {
+      video?.addEventListener(event, () => {
+        if (stream === this.localScreenStream) this.emit('meeting-sync');
+      });
+    }
 
     stream.getVideoTracks()[0]?.addEventListener('ended', () => {
-      this.stopScreenShare();
+      if (stream === this.localScreenStream) this.stopScreenShare();
     });
 
+    this.emit('screen-updated', { localStream: stream, remoteStreams: this.remoteScreenStreams });
     for (const ctx of this.peers.values()) {
+      if (stream !== this.localScreenStream) return;
       if (this.admitted && ctx.handshake?.ready && ctx.remoteAdmitted) {
         await this.#attachScreenTracksToPeer(ctx);
       }
     }
-    await this.#broadcastControl({ t: 'screen-status', active: true });
-    this.emit('screen-updated', { localStream: this.localScreenStream, remoteStreams: this.remoteScreenStreams });
+    if (stream === this.localScreenStream) await this.#broadcastControl({ t: 'screen-status', active: true });
     return stream;
   }
 
@@ -880,6 +905,7 @@ export class TetherClient extends EventTarget {
   async #attachScreenTracksToPeer(ctx) {
     if (!this.localScreenStream) return;
     ctx.screenSenders = ctx.screenSenders || [];
+    if (ctx.screenSenders.length) return;
     for (const track of this.localScreenStream.getTracks()) {
       const sender = ctx.pc.addTrack(track, this.localScreenStream);
       ctx.screenSenders.push(sender);
@@ -1061,6 +1087,7 @@ export class TetherClient extends EventTarget {
       this.peers.delete(peerId);
     }
     this.members.delete(peerId);
+    this.emit('meeting-sync');
     this.pendingKnocks.delete(peerId);
     this.outgoingQueue = this.outgoingQueue.filter((q) => q.ctx.remoteId !== peerId);
     if (this.remoteScreenStreams.delete(peerId)) {
@@ -1171,6 +1198,7 @@ export class TetherClient extends EventTarget {
       const stream = ev.streams?.[0] || new MediaStream([ev.track]);
       this.remoteScreenStreams.set(remoteId, stream);
       ev.track.addEventListener('ended', () => {
+        if (this.remoteScreenStreams.get(remoteId) !== stream || ev.track.kind !== 'video') return;
         this.remoteScreenStreams.delete(remoteId);
         this.emit('screen-updated', { localStream: this.localScreenStream, remoteStreams: this.remoteScreenStreams });
       });
@@ -1349,6 +1377,7 @@ export class TetherClient extends EventTarget {
     // Announce our identity over the sealed channel
     await ctx.sendControl({
       t: 'peer-intro',
+      meeting: 1,
       name: this.displayName,
       deviceKind: this.deviceKind,
       joinedSeq: this.myJoinedSeq,
@@ -1365,6 +1394,7 @@ export class TetherClient extends EventTarget {
 
     // 1. Peer intro & Host Admission Gate
     if (msg.t === 'peer-intro') {
+      ctx.meeting = msg.meeting === 1;
       ctx.remoteName = String(msg.name || 'Peer').slice(0, 36);
       ctx.remoteDeviceKind = String(msg.deviceKind || 'desktop').slice(0, 16);
       if (typeof msg.joinedSeq === 'number') ctx.remoteJoinedSeq = msg.joinedSeq;
@@ -1400,6 +1430,7 @@ export class TetherClient extends EventTarget {
         }
         this.emit('state-updated');
       }
+      this.emit('meeting-sync');
       return;
     }
 
@@ -1566,6 +1597,15 @@ export class TetherClient extends EventTarget {
 
     // 3. Mesh Workspace Operations
     switch (msg.t) {
+      case 'meeting':
+        if (ctx.meeting && this.peers.get(ctx.remoteId) === ctx) {
+          this.emit('meeting-message', { ctx, msg });
+        }
+        break;
+      case 'transfer-pause':
+        ctx.transfersPaused = msg.paused === true;
+        this.emit('transfer-activity');
+        break;
       case 'member-rename': {
         const clean = String(msg.name || '').trim().slice(0, 36);
         if (clean) {
@@ -1721,12 +1761,15 @@ export class TetherClient extends EventTarget {
       return;
     }
     this.activeOutgoingCount++;
+    this.emit('transfer-activity');
     (async () => {
       try {
         const dc = await this.#waitForIncomingChannel(ctx, xferId);
         const cipher = await ctx.handshake.deriveTransferChannel(xferId, 'sender');
         const maxMsg = ctx.pc.sctp?.maxMessageSize || 65536;
+        if (this.transfersPaused) await ctx.sendControl({ t: 'transfer-pause', paused: true });
         await serveOutgoingFile({
+          isPaused: () => this.transfersPaused || ctx.transfersPaused,
           dc,
           cipher,
           blob: local.blob,
@@ -1753,6 +1796,7 @@ export class TetherClient extends EventTarget {
         console.warn('[Tether] Outgoing transfer ended:', err.message);
       } finally {
         this.activeOutgoingCount = Math.max(0, this.activeOutgoingCount - 1);
+        this.emit('transfer-activity');
         this.#drainOutgoingQueue();
       }
     })();

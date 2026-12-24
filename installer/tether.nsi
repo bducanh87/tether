@@ -1,5 +1,5 @@
 ; Tether Windows Installer (NSIS v3 · MUI2 · Unicode · LZMA Solid)
-; Builds dist\Tether-Setup-1.0.0.exe with embedded Logo 01 icon, Start Menu & Desktop shortcuts,
+; Builds dist\Tether-Setup-1.2.5.exe with embedded Logo 01 icon, Start Menu & Desktop shortcuts,
 ; per-user zero-UAC install, Add/Remove Programs registration, and clean upgrade/uninstall.
 
 Unicode True
@@ -10,7 +10,7 @@ SetCompressor /SOLID lzma
 
 !define APP_NAME        "Tether"
 !define APP_PUBLISHER   "Tether"
-!define APP_VERSION     "1.0.0"
+!define APP_VERSION     "1.2.5"
 !define APP_EXE         "tether.exe"
 !define APP_UNINST_KEY  "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tether"
 !define APP_DESC        "Post-Quantum P2P E2EE File Transfer & Live Workspace"
@@ -23,7 +23,7 @@ RequestExecutionLevel user
 BrandingText "${APP_NAME} ${APP_VERSION} - Post-Quantum P2P E2EE"
 
 ; Version Information embedded on the Setup executable itself
-VIProductVersion "1.0.0.0"
+VIProductVersion "1.2.5.0"
 VIAddVersionKey "ProductName"     "${APP_NAME}"
 VIAddVersionKey "FileDescription" "${APP_NAME} Setup - ${APP_DESC}"
 VIAddVersionKey "CompanyName"     "${APP_PUBLISHER}"
@@ -67,11 +67,14 @@ Section "${APP_NAME} (Core App)" SecCore
   File "..\tether.exe"
   File "tether.ico"
   File "..\README.md"
+  SetOutPath "$INSTDIR\docs\screenshots"
+  File "..\docs\screenshots\*.png"
+  SetOutPath "$INSTDIR"
 
   ; Start Menu shortcuts
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" \
-    "$INSTDIR\${APP_EXE}" "--app" "$INSTDIR\tether.ico" 0 SW_SHOWMINIMIZED "" "${APP_DESC}"
+    "$INSTDIR\${APP_EXE}" "--app" "$INSTDIR\tether.ico" 0 SW_SHOWNORMAL "" "${APP_DESC}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME} (Browser).lnk" \
     "$INSTDIR\${APP_EXE}" "--open" "$INSTDIR\tether.ico" 0 SW_SHOWMINIMIZED "" "Open ${APP_NAME} in default browser"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" \
@@ -96,7 +99,7 @@ SectionEnd
 
 Section "Desktop Shortcut" SecDesktop
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" \
-    "$INSTDIR\${APP_EXE}" "--app" "$INSTDIR\tether.ico" 0 SW_SHOWMINIMIZED "" "${APP_DESC}"
+    "$INSTDIR\${APP_EXE}" "--app" "$INSTDIR\tether.ico" 0 SW_SHOWNORMAL "" "${APP_DESC}"
 SectionEnd
 
 Section /o "Start ${APP_NAME} with Windows (Background Server)" SecAutostart
@@ -125,6 +128,13 @@ Section "Uninstall"
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\tether.ico"
   Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\docs\screenshots\desktop.png"
+  Delete "$INSTDIR\docs\screenshots\mobile-room.png"
+  Delete "$INSTDIR\docs\screenshots\mobile-chat.png"
+  Delete "$INSTDIR\docs\screenshots\mobile-preview.png"
+  Delete "$INSTDIR\docs\screenshots\meeting.png"
+  RMDir "$INSTDIR\docs\screenshots"
+  RMDir "$INSTDIR\docs"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir  "$INSTDIR"
 

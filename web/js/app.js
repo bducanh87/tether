@@ -3,19 +3,19 @@
 // Post-Quantum Hybrid X-Wing (ML-KEM-768 + X25519) E2EE, Automatic Host Failover,
 // AirDrop LAN Radar, Recursive Folder Drop, Ctrl+V Paste, Live Preview, Screen Share & ZIP Builder.
 
-import { TetherClient } from './room.js?v=1.3.0';
-import { ScreenMonitor } from './screen.js?v=1.3.0';
-import { Meeting } from './meeting.js?v=1.5.0';
-import { deriveRoomPasswordVerifier, randomId } from './crypto.js';
+import { TetherClient } from './room.js?v=1.5.1';
+import { ScreenMonitor } from './screen.js?v=1.5.1';
+import { Meeting } from './meeting.js?v=1.5.1';
+import { deriveRoomPasswordVerifier, randomId } from './crypto.js?v=1.5.1';
 import {
   t,
   applyI18nToDom,
   applyThemeToDom,
   toggleLang,
   toggleTheme,
-} from './i18n.js?v=1.3.0';
-import { renderQrSvg } from './qr.js';
-import { buildZipBlob } from './zip.js';
+} from './i18n.js?v=1.5.1';
+import { renderQrSvg } from './qr.js?v=1.5.1';
+import { buildZipBlob } from './zip.js?v=1.5.1';
 import {
   triggerBlobDownload,
   pickSaveFileHandle,
@@ -28,14 +28,14 @@ import {
   ensureDirectoryWritePermission,
   createUniqueFileInDirectory,
   writeBlobToFileHandle,
-} from './sink.js';
+} from './sink.js?v=1.5.1';
 import {
   escapeHtml,
   highlightCodeHtml,
   detectLanguageFromFilename,
   detectLanguageFromContent,
   looksLikeCode,
-} from './highlight.js';
+} from './highlight.js?v=1.5.1';
 
 const client = new TetherClient();
 const monitor = new ScreenMonitor(client, renderMetrics);
@@ -2169,17 +2169,22 @@ async function init() {
 
   setInterval(renderTtlCountdown, 1000);
 
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    const registerSw = () => {
-      setTimeout(() => {
-        navigator.serviceWorker.register('/sw.js').catch(() => {});
-      }, 2000);
+  // Retire any legacy Service Worker so iOS Safari never stalls waking a suspended SW on Camera QR scans
+  if ('serviceWorker' in navigator) {
+    const retireSw = () => {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
+      if (typeof caches !== 'undefined') {
+        caches
+          .keys()
+          .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+          .catch(() => {});
+      }
     };
-    if (document.readyState === 'complete') {
-      registerSw();
-    } else {
-      window.addEventListener('load', registerSw, { once: true });
-    }
+    if (document.readyState === 'complete') retireSw();
+    else window.addEventListener('load', retireSw, { once: true });
   }
 
   renderAll();

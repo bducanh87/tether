@@ -599,10 +599,20 @@ pub fn manage_service(install: bool) -> i32 {
             return 1;
         }
     };
+    let svc_exe = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .map(|base| base.join("Tether").join("tether-service.exe"))
+        .and_then(|dst| {
+            if let Some(parent) = dst.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::copy(&exe, &dst).ok().map(|_| dst)
+        })
+        .unwrap_or(exe);
     let cmd = if install {
         format!(
             "sc.exe stop {SERVICE_NAME} >nul 2>&1 & sc.exe delete {SERVICE_NAME} >nul 2>&1 & ping -n 2 127.0.0.1 >nul & sc.exe create {SERVICE_NAME} binPath= \"\\\"{}\\\" --service\" start= auto DisplayName= \"Tether Remote Control Service\" & sc.exe description {SERVICE_NAME} \"Enables UAC, Admin window, and Lock Screen remote control for Tether\" & sc.exe start {SERVICE_NAME}",
-            exe.display()
+            svc_exe.display()
         )
     } else {
         format!("sc.exe stop {SERVICE_NAME} >nul 2>&1 & sc.exe delete {SERVICE_NAME}")

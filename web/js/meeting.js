@@ -1,7 +1,7 @@
-import { Call } from './call.js?v=1.3.0';
-import { Presentation } from './presentation.js?v=1.5.0';
-import { t } from './i18n.js?v=1.3.0';
-import { triggerBlobDownload } from './sink.js';
+import { Call } from './call.js?v=1.5.1';
+import { Presentation } from './presentation.js?v=1.5.1';
+import { t } from './i18n.js?v=1.5.1';
+import { triggerBlobDownload } from './sink.js?v=1.5.1';
 
 const el = id => document.getElementById(id);
 const controls = { audio: 'meeting-mic', video: 'meeting-cam' };

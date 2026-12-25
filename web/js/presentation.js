@@ -86,14 +86,14 @@ export class Presentation {
     this._nativeCaptureTimer = null;
     this._nativeCaptureBusy = false;
 
-    // Mobile pinch-to-zoom & pan state
+    // Mobile pinch-to-zoom, pan, and touch cursor state
     this.userZoom = 1;
     this.panX = 0;
     this.panY = 0;
-    this._touchPts = new Map();
     this._pinchStart = null;
-    this._panStart = null;
+    this._touchOne = null;
     this._mouseDragBtn = null;
+    this.v130Host = false;
 
     this.layer = el('meeting-pointers');
     this.layer.tabIndex = -1;
@@ -156,6 +156,7 @@ export class Presentation {
 
     this.bridge?.addEventListener('message', ({ data }) => {
       if (data?.type === 'assist-support') {
+        this.v130Host = true;
         this.native = data.ready === true;
         this.monitors = Array.isArray(data.monitors) ? data.monitors : [];
         this.selectedMonitor = Number(data.selectedMonitor) || 0;
@@ -264,45 +265,155 @@ export class Presentation {
   }
 
   bindPointerAndTouch() {
-    // Support 2-finger pinch-to-zoom & pan on mobile, plus full mouse drag (down -> move -> up)
-    const onTouchPinchMove = () => {
-      const pts = [...this._touchPts.values()];
-      if (pts.length !== 2) return;
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const midX = (pts[0].x + pts[1].x) / 2;
-      const midY = (pts[0].y + pts[1].y) / 2;
-      if (!this._pinchStart) {
-        this._pinchStart = { dist: Math.max(10, dist), zoom: this.userZoom, midX, midY, panX: this.panX, panY: this.panY };
-        return;
-      }
-      const scale = this._pinchStart.zoom * (dist / this._pinchStart.dist);
-      const nextPanX = this._pinchStart.panX + (midX - this._pinchStart.midX);
-      const nextPanY = this._pinchStart.panY + (midY - this._pinchStart.midY);
-      this.setUserZoom(scale, nextPanX, nextPanY);
+    // 1. Native TouchEvent handling on #screen-stage (works 100% reliably on iOS Safari & Android Chrome
+    //    even during remote control when finger #2 lands outside the video box):
+    //    - 2 fingers: pinch-to-zoom (1.0x - 4.0x) + 2-finger pan (always enabled, including while driving!)
+    //    - 1 finger while driving: move finger = move Windows cursor (rê chuột), quick tap = left click,
+    //      long-press (450ms) = right click.
+    //    - 1 finger while zoomed & not driving/pointing: pan zoomed view.
+    const clearTouchOne = () => {
+      if (this._touchOne?.holdTimer) clearTimeout(this._touchOne.holdTimer);
+      this._touchOne = null;
     };
 
-    const handleDown = e => {
-      if (e.pointerType === 'touch') {
-        this._touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (this._touchPts.size === 2) {
-          // Cancel any 1-finger drag/tap when switching to 2-finger pinch/pan
-          if (this._mouseDragBtn !== null) {
-            this._mouseDragBtn = null;
-          }
-          this._panStart = null;
-          this._pinchStart = null;
-          onTouchPinchMove();
-          return;
-        }
-        if (this._touchPts.size === 1 && !this.driving && !this.pointing && this.userZoom > 1.01) {
-          this._panStart = { x: e.clientX, y: e.clientY, panX: this.panX, panY: this.panY };
-          return;
+    const sendTouchPoint = (clientX, clientY, action) => {
+      this.layout();
+      const pt = position(this.box, clientX, clientY);
+      if (!pt) return;
+      if (this.driving) this.input({ ...pt, action });
+      if (this.pointing) {
+        const click = action === 'click' || action === 'right';
+        for (const link of this.owner.links.values()) {
+          if (link.ctx.controlDc.bufferedAmount < 65536) link.send('cursor', { target: this.target, ...pt, click });
         }
       }
+    };
+
+    this.stage.addEventListener('touchstart', e => {
+      if (e.target.closest('.meeting-tools, #remote-shortcuts')) return;
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        clearTouchOne();
+        const [a, b] = [e.touches[0], e.touches[1]];
+        this._pinchStart = {
+          dist: Math.max(10, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
+          zoom: this.userZoom,
+          midX: (a.clientX + b.clientX) / 2,
+          midY: (a.clientY + b.clientY) / 2,
+          panX: this.panX,
+          panY: this.panY,
+        };
+        return;
+      }
+      if (e.touches.length === 1) {
+        this._pinchStart = null;
+        const t0 = e.touches[0];
+        if (this.driving || this.pointing) {
+          e.preventDefault();
+          this.layer.focus({ preventScroll: true });
+          const state = {
+            startX: t0.clientX,
+            startY: t0.clientY,
+            lastX: t0.clientX,
+            lastY: t0.clientY,
+            moved: false,
+            longPressed: false,
+            holdTimer: null,
+          };
+          if (this.driving) {
+            // Move cursor immediately to touched spot, wait for tap/move/long-press before clicking
+            sendTouchPoint(t0.clientX, t0.clientY, 'move');
+            state.holdTimer = setTimeout(() => {
+              if (this._touchOne === state && !state.moved) {
+                state.longPressed = true;
+                try { navigator.vibrate?.(20); } catch {}
+                sendTouchPoint(state.lastX, state.lastY, 'right');
+              }
+            }, 450);
+          } else {
+            sendTouchPoint(t0.clientX, t0.clientY, 'click');
+          }
+          this._touchOne = state;
+        } else if (this.userZoom > 1.01) {
+          e.preventDefault();
+          this._touchOne = {
+            panMode: true,
+            startX: t0.clientX,
+            startY: t0.clientY,
+            panX: this.panX,
+            panY: this.panY,
+          };
+        }
+      }
+    }, { passive: false });
+
+    this.stage.addEventListener('touchmove', e => {
+      if (e.target.closest('.meeting-tools, #remote-shortcuts')) return;
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        clearTouchOne();
+        const [a, b] = [e.touches[0], e.touches[1]];
+        const dist = Math.max(10, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
+        const midX = (a.clientX + b.clientX) / 2;
+        const midY = (a.clientY + b.clientY) / 2;
+        if (!this._pinchStart) {
+          this._pinchStart = { dist, zoom: this.userZoom, midX, midY, panX: this.panX, panY: this.panY };
+          return;
+        }
+        const nextZoom = this._pinchStart.zoom * (dist / this._pinchStart.dist);
+        const nextPanX = this._pinchStart.panX + (midX - this._pinchStart.midX);
+        const nextPanY = this._pinchStart.panY + (midY - this._pinchStart.midY);
+        this.setUserZoom(nextZoom, nextPanX, nextPanY);
+        return;
+      }
+      if (e.touches.length === 1 && this._touchOne) {
+        const t0 = e.touches[0];
+        if (this._touchOne.panMode) {
+          e.preventDefault();
+          this.setUserZoom(
+            this.userZoom,
+            this._touchOne.panX + (t0.clientX - this._touchOne.startX),
+            this._touchOne.panY + (t0.clientY - this._touchOne.startY)
+          );
+          return;
+        }
+        if (this.driving || this.pointing) {
+          e.preventDefault();
+          const st = this._touchOne;
+          st.lastX = t0.clientX;
+          st.lastY = t0.clientY;
+          if (!st.moved && Math.hypot(t0.clientX - st.startX, t0.clientY - st.startY) > 8) {
+            st.moved = true;
+            if (st.holdTimer) { clearTimeout(st.holdTimer); st.holdTimer = null; }
+          }
+          if (performance.now() - (this.lastMove || 0) >= 25) {
+            this.lastMove = performance.now();
+            sendTouchPoint(t0.clientX, t0.clientY, 'move');
+          }
+        }
+      }
+    }, { passive: false });
+
+    const onTouchEnd = e => {
+      if (e.touches.length < 2) this._pinchStart = null;
+      if (e.touches.length === 0 && this._touchOne) {
+        const st = this._touchOne;
+        clearTouchOne();
+        if (!st.panMode && this.driving && !st.moved && !st.longPressed) {
+          sendTouchPoint(st.lastX, st.lastY, 'click');
+        }
+      }
+    };
+    this.stage.addEventListener('touchend', onTouchEnd, { passive: true });
+    this.stage.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    // 2. Desktop Mouse / Pen handling on #meeting-pointers (supports full drag-and-drop & hover move)
+    this.layer.onpointerdown = e => {
+      if (e.pointerType === 'touch') return;
       if (!(this.pointing || this.driving)) return;
       e.preventDefault();
       this.layer.focus({ preventScroll: true });
-      if (this.driving && e.pointerType !== 'touch') {
+      if (this.driving) {
         try { this.layer.setPointerCapture?.(e.pointerId); } catch {}
         this._mouseDragBtn = e.button;
         this.layout();
@@ -313,34 +424,14 @@ export class Presentation {
       this.point(e, true);
     };
 
-    const handleMove = e => {
-      if (e.pointerType === 'touch' && this._touchPts.has(e.pointerId)) {
-        this._touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (this._touchPts.size === 2) {
-          e.preventDefault();
-          onTouchPinchMove();
-          return;
-        }
-        if (this._panStart && this._touchPts.size === 1) {
-          e.preventDefault();
-          this.setUserZoom(
-            this.userZoom,
-            this._panStart.panX + (e.clientX - this._panStart.x),
-            this._panStart.panY + (e.clientY - this._panStart.y)
-          );
-          return;
-        }
-      }
+    this.layer.onpointermove = e => {
+      if (e.pointerType === 'touch') return;
       this.point(e, false);
     };
 
-    const handleUp = e => {
-      if (e.pointerType === 'touch') {
-        this._touchPts.delete(e.pointerId);
-        if (this._touchPts.size < 2) this._pinchStart = null;
-        if (this._touchPts.size === 0) this._panStart = null;
-      }
-      if (this.driving && this._mouseDragBtn !== null && e.pointerType !== 'touch') {
+    const onMouseUp = e => {
+      if (e.pointerType === 'touch') return;
+      if (this.driving && this._mouseDragBtn !== null) {
         const btn = this._mouseDragBtn;
         this._mouseDragBtn = null;
         this.layout();
@@ -348,30 +439,8 @@ export class Presentation {
         if (pt) this.input({ ...pt, action: 'up', button: btn });
       }
     };
-
-    this.layer.onpointerdown = handleDown;
-    this.layer.onpointermove = handleMove;
-    this.layer.onpointerup = handleUp;
-    this.layer.onpointercancel = handleUp;
-
-    // Also allow 2-finger pinch-to-zoom on the stage even when not driving/pointing
-    this.stage.addEventListener('pointerdown', e => {
-      if (e.pointerType !== 'touch' || e.target.closest('.meeting-tools, #remote-shortcuts')) return;
-      if (this.driving || this.pointing) return;
-      handleDown(e);
-    });
-    this.stage.addEventListener('pointermove', e => {
-      if (e.pointerType !== 'touch' || this.driving || this.pointing) return;
-      handleMove(e);
-    }, { passive: false });
-    this.stage.addEventListener('pointerup', e => {
-      if (e.pointerType !== 'touch' || this.driving || this.pointing) return;
-      handleUp(e);
-    });
-    this.stage.addEventListener('pointercancel', e => {
-      if (e.pointerType !== 'touch' || this.driving || this.pointing) return;
-      handleUp(e);
-    });
+    this.layer.onpointerup = onMouseUp;
+    this.layer.onpointercancel = onMouseUp;
   }
 
   // Auto-apply saved Unattended Access password policy & auto-start native screen share
@@ -906,16 +975,21 @@ export class Presentation {
       const settings = track?.getSettings?.() || {};
       this.grant = { link, request: msg.request, token, stream: this.client.localScreenStream, active: false };
       this.timeout = setTimeout(() => this.revoke(true, 'timeout'), 30000);
-      this.bridge.postMessage({
+      const askPayload = {
         assist: 'ask',
         token,
         name: this.owner.name(link.id),
         sas: String(link.ctx.handshake.sasCode),
-        monitor: this.selectedMonitor,
-        width: settings.width || undefined,
-        height: settings.height || undefined,
-        unattended: Boolean(this.unattended?.enabled && this.client.policy.passwordRequired && link.ctx.remoteAdmitted),
-      });
+      };
+      if (this.v130Host) {
+        askPayload.monitor = this.selectedMonitor;
+        if (settings.width) askPayload.width = settings.width;
+        if (settings.height) askPayload.height = settings.height;
+        if (this.unattended?.enabled && this.client.policy.passwordRequired && link.ctx.remoteAdmitted) {
+          askPayload.unattended = true;
+        }
+      }
+      this.bridge.postMessage(askPayload);
       this.render();
     } else if (msg.op === 'grant') {
       if (link !== this.requested?.link || msg.request !== this.requested.request ||
@@ -937,22 +1011,30 @@ export class Presentation {
       if (!this.grant?.active || this.grant.link !== link || this.grant.token !== msg.token) return;
       if (!this.canHost(this.grant)) return this.revoke();
       if (msg.op === 'pulse') return this.bridge.postMessage({ assist: 'pulse', token: msg.token });
-      this.bridge.postMessage({
+      const inputPayload = {
         assist: 'input',
         token: msg.token,
         action: msg.action,
-        x: msg.x,
-        y: msg.y,
-        button: msg.button,
-        down: msg.down,
-        dx: msg.dx,
-        dy: msg.dy,
-        key: msg.key,
-        ctrl: msg.ctrl === true,
-        alt: msg.alt === true,
-        shift: msg.shift === true,
-        meta: msg.meta === true,
-      });
+      };
+      if (msg.x !== undefined) inputPayload.x = msg.x;
+      if (msg.y !== undefined) inputPayload.y = msg.y;
+      if (msg.down !== undefined) inputPayload.down = msg.down;
+      if (msg.key !== undefined) inputPayload.key = msg.key;
+      if (this.v130Host) {
+        if (msg.button !== undefined) inputPayload.button = msg.button;
+        if (msg.dx !== undefined) inputPayload.dx = msg.dx;
+        if (msg.dy !== undefined) inputPayload.dy = msg.dy;
+        if (msg.ctrl === true) inputPayload.ctrl = true;
+        if (msg.alt === true) inputPayload.alt = true;
+        if (msg.shift === true) inputPayload.shift = true;
+        if (msg.meta === true) inputPayload.meta = true;
+      } else if (msg.action === 'down') {
+        // Legacy v1.2.5 host only supports click/right/move/wheel/key
+        inputPayload.action = msg.button === 2 ? 'right' : 'click';
+      } else if (msg.action === 'up' || msg.action === 'sas') {
+        return;
+      }
+      this.bridge.postMessage(inputPayload);
     } else if (msg.op === 'end' && [this.grant, this.driving, this.requested].some(s => s?.link === link)) {
       this.revoke(false);
       this.notice(reasons.has(msg.reason) ? msg.reason : 'ended');

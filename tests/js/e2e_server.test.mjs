@@ -134,6 +134,7 @@ test('Live Binary E2E: Embedded Assets, ETag/CSP, Sealed LAN Radar & Automatic H
     '/js/pq.js',
     '/js/crypto.js',
     '/js/qr.js',
+    '/js/jsqr.js',
     '/js/zip.js',
     '/js/highlight.js',
     '/js/sink.js',

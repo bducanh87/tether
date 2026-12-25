@@ -4,8 +4,8 @@
 // - 20s Stall Watchdog + resumable attempt primitive for automatic exponential-backoff retry
 // - Byte-range E2EE Live Preview streaming before full download
 
-import { FRAME_TYPE, StreamingSha256, utf8Encode, utf8Decode } from './crypto.js?v=1.5.3';
-import { openDownloadSink } from './sink.js?v=1.5.3';
+import { FRAME_TYPE, StreamingSha256, utf8Encode, utf8Decode } from './crypto.js?v=1.5.4';
+import { openDownloadSink } from './sink.js?v=1.5.4';
 
 const CREDIT_WINDOW = 16 * 1024 * 1024;
 const SCTP_HIGH_WATER = 2 * 1024 * 1024;

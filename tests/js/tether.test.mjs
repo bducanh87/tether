@@ -396,3 +396,50 @@ test('TH03 Transfer Engine: Mid-stream Drop Auto-Resume into same Sink/Hasher + 
     (err) => err instanceof TransferError && err.code === 'stalled' && err.resumable === true
   );
 });
+
+test('Built-in QR scanner round-trips renderQrSvg room URL via vendored jsQR', async () => {
+  const { default: jsQR } = await import('../../web/js/jsqr.js');
+  const roomUrl = 'https://tether.lwl.vn/r/abc-defg-hij#testKey_1234567890';
+  const svg = renderQrSvg(roomUrl);
+  const vbMatch = svg.match(/viewBox="0 0 (\d+) (\d+)"/);
+  assert.ok(vbMatch, 'QR SVG must have numeric viewBox');
+  const gridSize = Number(vbMatch[1]);
+  const scale = 6;
+  const imgSize = gridSize * scale;
+  const rgba = new Uint8ClampedArray(imgSize * imgSize * 4);
+  rgba.fill(255); // white background + quiet zone
+
+  // Support both <rect .../> modules and <path d="M x y h1v1h-1z ..."/> modules
+  const fillModule = (mx, my) => {
+    for (let dy = 0; dy < scale; dy++) {
+      for (let dx = 0; dx < scale; dx++) {
+        const idx = ((my * scale + dy) * imgSize + (mx * scale + dx)) * 4;
+        rgba[idx] = 0;
+        rgba[idx + 1] = 0;
+        rgba[idx + 2] = 0;
+        rgba[idx + 3] = 255;
+      }
+    }
+  };
+  let found = 0;
+  for (const m of svg.matchAll(/<rect[^>]*x="(\d+)"[^>]*y="(\d+)"[^>]*width="(\d+)"[^>]*height="(\d+)"/g)) {
+    const [, xs, ys, ws, hs] = m;
+    const x0 = Number(xs), y0 = Number(ys), w0 = Number(ws), h0 = Number(hs);
+    if (w0 === gridSize && h0 === gridSize) continue; // skip background rect
+    for (let y = y0; y < y0 + h0; y++) {
+      for (let x = x0; x < x0 + w0; x++) {
+        fillModule(x, y);
+        found++;
+      }
+    }
+  }
+  for (const m of svg.matchAll(/M(\d+)[ ,](\d+)h1v1h-1z/gi)) {
+    fillModule(Number(m[1]), Number(m[2]));
+    found++;
+  }
+  assert.ok(found > 50, `Expected QR dark modules in SVG, found ${found}`);
+
+  const decoded = jsQR(rgba, imgSize, imgSize, { inversionAttempts: 'dontInvert' });
+  assert.ok(decoded, 'jsQR failed to decode generated QR SVG');
+  assert.equal(decoded.data, roomUrl);
+});

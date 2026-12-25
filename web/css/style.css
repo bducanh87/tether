@@ -3023,3 +3023,64 @@ html.stage-fit #screen-stage.stage-rotate {
 .meeting-cursor.mirror span { transform: translateX(calc(-100% - 14px)); }
 .meeting-cursor i { position: absolute; top: -12px; left: -12px; width: 24px; height: 24px; border: 2px solid; border-radius: 50%; animation: meeting-ping .7s ease-out forwards; }
 @keyframes meeting-ping { from { transform: scale(.5); } to { transform: scale(2.8); opacity: 0; } }
+
+/* Built-in QR Scanner Modal (PWA Chrome-Free Flow) */
+.qr-join-shortcut {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.qr-scan-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 320px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #050a12;
+  border: 1px solid var(--border-strong);
+  margin: 10px 0;
+}
+.qr-scan-stage.hidden { display: none; }
+.qr-scan-stage video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.qr-scan-reticle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(62%, 210px);
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%);
+  border: 2px solid rgba(16, 185, 129, 0.92);
+  border-radius: 16px;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.45), 0 0 20px rgba(16, 185, 129, 0.35);
+  overflow: hidden;
+  pointer-events: none;
+}
+.qr-scan-beam {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #34d399, #22d3ee, transparent);
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.9);
+  animation: qr-beam-scan 2.2s ease-in-out infinite;
+}
+@keyframes qr-beam-scan {
+  0%, 100% { top: 8%; opacity: 0.7; }
+  50% { top: 90%; opacity: 1; }
+}
+.qr-scan-status {
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+  margin: 6px 0 12px;
+  line-height: 1.45;
+}

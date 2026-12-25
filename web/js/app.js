@@ -3,19 +3,19 @@
 // Post-Quantum Hybrid X-Wing (ML-KEM-768 + X25519) E2EE, Automatic Host Failover,
 // AirDrop LAN Radar, Recursive Folder Drop, Ctrl+V Paste, Live Preview, Screen Share & ZIP Builder.
 
-import { TetherClient } from './room.js?v=1.5.3';
-import { ScreenMonitor } from './screen.js?v=1.5.3';
-import { Meeting } from './meeting.js?v=1.5.3';
-import { deriveRoomPasswordVerifier, randomId } from './crypto.js?v=1.5.3';
+import { TetherClient } from './room.js?v=1.5.4';
+import { ScreenMonitor } from './screen.js?v=1.5.4';
+import { Meeting } from './meeting.js?v=1.5.4';
+import { deriveRoomPasswordVerifier, randomId } from './crypto.js?v=1.5.4';
 import {
   t,
   applyI18nToDom,
   applyThemeToDom,
   toggleLang,
   toggleTheme,
-} from './i18n.js?v=1.5.3';
-import { renderQrSvg } from './qr.js?v=1.5.3';
-import { buildZipBlob } from './zip.js?v=1.5.3';
+} from './i18n.js?v=1.5.4';
+import { renderQrSvg } from './qr.js?v=1.5.4';
+import { buildZipBlob } from './zip.js?v=1.5.4';
 import {
   triggerBlobDownload,
   pickSaveFileHandle,
@@ -28,14 +28,14 @@ import {
   ensureDirectoryWritePermission,
   createUniqueFileInDirectory,
   writeBlobToFileHandle,
-} from './sink.js?v=1.5.3';
+} from './sink.js?v=1.5.4';
 import {
   escapeHtml,
   highlightCodeHtml,
   detectLanguageFromFilename,
   detectLanguageFromContent,
   looksLikeCode,
-} from './highlight.js?v=1.5.3';
+} from './highlight.js?v=1.5.4';
 
 const client = new TetherClient();
 const monitor = new ScreenMonitor(client, renderMetrics);
@@ -265,13 +265,15 @@ function parseRoomInput(rawInput) {
       const u = new URL(s);
       const slug = u.pathname.replace(/^\/r\//, '').replace(/^\//, '').split('/')[0];
       const key = u.hash ? u.hash.slice(1) : null;
-      if (slug && /^[A-Za-z0-9_-]{3,48}$/.test(slug)) return { roomId: slug, key };
+      if (slug && /^[A-Za-z0-9_-]{3,48}$/.test(slug)) {
+        return { roomId: slug, key, origin: u.origin, rawUrl: u.href };
+      }
     }
   } catch {}
   const [pathPart, hashPart] = s.split('#');
   const slug = pathPart.replace(/^\/r\//, '').replace(/^\//, '').trim();
   if (!slug || !/^[A-Za-z0-9_-]{3,48}$/.test(slug)) return null;
-  return { roomId: slug, key: hashPart ? hashPart.trim() : null };
+  return { roomId: slug, key: hashPart ? hashPart.trim() : null, origin: null, rawUrl: null };
 }
 
 function parseInitialRoomFromLocation() {
@@ -345,6 +347,9 @@ function openModal(id) {
 
 function closeModal(id) {
   document.getElementById(id)?.classList.add('hidden');
+  if (id === 'modal-qr-scan') {
+    stopQrScanner();
+  }
   if (id === 'modal-preview') {
     const body = document.getElementById('preview-body');
     if (body) body.innerHTML = '';
@@ -1470,6 +1475,229 @@ function bindDomEvents() {
   document.getElementById('btn-new-room').addEventListener('click', startFreshRoom);
   document.getElementById('brand-home').addEventListener('click', startFreshRoom);
 
+  // Built-in QR Scanner (lazy-loads self-hosted jsQR, supports BarcodeDetector + HTTP LAN photo fallback)
+  let qrStream = null;
+  let qrScanTimer = null;
+  let qrScanBusy = false;
+  let qrCanvas = null;
+  let qrDetector = null;
+  let jsQrPromise = null;
+  let lastQrInvalidToast = 0;
+
+  const loadJsQr = () => {
+    if (!jsQrPromise) {
+      jsQrPromise = import('./jsqr.js?v=1.5.4').then((m) => m.default || m.jsQR);
+    }
+    return jsQrPromise;
+  };
+
+  const stopQrScanner = () => {
+    if (qrScanTimer) {
+      clearInterval(qrScanTimer);
+      qrScanTimer = null;
+    }
+    qrScanBusy = false;
+    const video = document.getElementById('qr-scan-video');
+    if (video) {
+      video.srcObject = null;
+    }
+    if (qrStream) {
+      for (const track of qrStream.getTracks()) track.stop();
+      qrStream = null;
+    }
+  };
+
+  const handleScannedQrText = async (rawText) => {
+    const parsed = parseRoomInput(rawText);
+    if (!parsed) {
+      const now = Date.now();
+      if (now - lastQrInvalidToast > 2000) {
+        lastQrInvalidToast = now;
+        showToast(t('qrscan.invalid'), 'warn');
+      }
+      return false;
+    }
+    try { navigator.vibrate?.(25); } catch {}
+    closeModal('modal-qr-scan');
+    if (parsed.origin && parsed.origin !== location.origin) {
+      window.location.href = parsed.rawUrl;
+      return true;
+    }
+    lastRenderedQrUrl = '';
+    await client.joinRoom(parsed.roomId, parsed.key, { updateUrl: true });
+    renderAll();
+    showToast(t('qrscan.joined'));
+    return true;
+  };
+
+  const openQrScanner = async () => {
+    const modal = document.getElementById('modal-qr-scan');
+    const stageEl = document.getElementById('qr-scan-stage');
+    const video = document.getElementById('qr-scan-video');
+    const statusEl = document.getElementById('qr-scan-status');
+    const photoBtn = document.getElementById('btn-qr-photo');
+    if (!modal || !stageEl || !video || !statusEl || !photoBtn) return;
+
+    stopQrScanner();
+    openModal('modal-qr-scan');
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      stageEl.classList.add('hidden');
+      statusEl.textContent = t('qrscan.http_photo_hint');
+      photoBtn.classList.remove('btn-ghost');
+      photoBtn.classList.add('btn-primary');
+      return;
+    }
+
+    stageEl.classList.remove('hidden');
+    photoBtn.classList.remove('btn-primary');
+    photoBtn.classList.add('btn-ghost');
+    statusEl.textContent = t('qrscan.starting');
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      if (modal.classList.contains('hidden')) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      qrStream = stream;
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+      statusEl.textContent = t('qrscan.scanning');
+
+      if (!qrDetector && typeof window.BarcodeDetector === 'function') {
+        try {
+          qrDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        } catch {
+          qrDetector = null;
+        }
+      }
+      const jsQrFn = qrDetector ? null : await loadJsQr();
+      if (!qrCanvas) qrCanvas = document.createElement('canvas');
+
+      qrScanTimer = setInterval(async () => {
+        if (qrScanBusy || modal.classList.contains('hidden') || !video.videoWidth || !video.videoHeight) return;
+        qrScanBusy = true;
+        try {
+          let decoded = null;
+          if (qrDetector) {
+            const codes = await qrDetector.detect(video).catch(() => []);
+            if (codes?.length && codes[0].rawValue) decoded = codes[0].rawValue;
+          } else if (jsQrFn) {
+            const scale = Math.min(1, 720 / video.videoWidth);
+            const w = Math.max(1, Math.round(video.videoWidth * scale));
+            const h = Math.max(1, Math.round(video.videoHeight * scale));
+            if (qrCanvas.width !== w || qrCanvas.height !== h) {
+              qrCanvas.width = w;
+              qrCanvas.height = h;
+            }
+            const ctx = qrCanvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(video, 0, 0, w, h);
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const hit = jsQrFn(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
+            if (hit?.data) decoded = hit.data;
+          }
+          if (decoded) {
+            await handleScannedQrText(decoded);
+          }
+        } finally {
+          qrScanBusy = false;
+        }
+      }, 130);
+    } catch {
+      stageEl.classList.add('hidden');
+      statusEl.textContent = t('qrscan.denied');
+      photoBtn.classList.remove('btn-ghost');
+      photoBtn.classList.add('btn-primary');
+    }
+  };
+
+  const decodeQrFromFile = async (file) => {
+    if (!file) return;
+    const statusEl = document.getElementById('qr-scan-status');
+    if (statusEl) statusEl.textContent = t('qrscan.decoding');
+    try {
+      const jsQrFn = await loadJsQr();
+      const canvas = document.createElement('canvas');
+      let srcW = 0;
+      let srcH = 0;
+      let drawSource = null;
+      let cleanup = () => {};
+
+      if (typeof createImageBitmap === 'function') {
+        try {
+          const bmp = await createImageBitmap(file);
+          srcW = bmp.width;
+          srcH = bmp.height;
+          drawSource = bmp;
+          cleanup = () => bmp.close?.();
+        } catch {}
+      }
+      if (!drawSource) {
+        const url = URL.createObjectURL(file);
+        try {
+          const img = await new Promise((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error('Image load failed'));
+            el.src = url;
+          });
+          srcW = img.naturalWidth || img.width;
+          srcH = img.naturalHeight || img.height;
+          drawSource = img;
+          cleanup = () => URL.revokeObjectURL(url);
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          throw err;
+        }
+      }
+
+      try {
+        const scale = Math.min(1, 1200 / Math.max(srcW, srcH, 1));
+        const w = Math.max(1, Math.round(srcW * scale));
+        const h = Math.max(1, Math.round(srcH * scale));
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(drawSource, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const hit = jsQrFn(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+        if (hit?.data) {
+          const ok = await handleScannedQrText(hit.data);
+          if (!ok && statusEl) statusEl.textContent = t('qrscan.invalid');
+        } else {
+          if (statusEl) statusEl.textContent = t('qrscan.not_found');
+          showToast(t('qrscan.not_found'), 'warn');
+        }
+      } finally {
+        cleanup();
+      }
+    } catch {
+      if (statusEl) statusEl.textContent = t('qrscan.not_found');
+      showToast(t('qrscan.not_found'), 'warn');
+    }
+  };
+
+  document.getElementById('btn-scan-qr')?.addEventListener('click', openQrScanner);
+  document.getElementById('btn-join-scan-qr')?.addEventListener('click', () => {
+    closeModal('modal-join');
+    openQrScanner();
+  });
+  document.getElementById('btn-qr-photo')?.addEventListener('click', () => {
+    const inp = document.getElementById('qr-photo-input');
+    if (inp) {
+      inp.value = '';
+      inp.click();
+    }
+  });
+  document.getElementById('qr-photo-input')?.addEventListener('change', (ev) => {
+    const file = ev.target.files?.[0];
+    if (file) decodeQrFromFile(file);
+  });
+
   // Join Room Modal
   document.getElementById('btn-open-join').addEventListener('click', () => {
     const inp = document.getElementById('input-join-room');
@@ -1488,6 +1716,10 @@ function bindDomEvents() {
     }
     input.value = '';
     closeModal('modal-join');
+    if (parsed.origin && parsed.origin !== location.origin) {
+      window.location.href = parsed.rawUrl;
+      return;
+    }
     lastRenderedQrUrl = '';
     await client.joinRoom(parsed.roomId, parsed.key, { updateUrl: true });
     renderAll();

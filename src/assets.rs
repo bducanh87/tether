@@ -15,6 +15,7 @@ const JS_I18N: &str = include_str!("../web/js/i18n.js");
 const JS_PQ: &str = include_str!("../web/js/pq.js");
 const JS_CRYPTO: &str = include_str!("../web/js/crypto.js");
 const JS_QR: &str = include_str!("../web/js/qr.js");
+const JS_JSQR: &str = include_str!("../web/js/jsqr.js");
 const JS_ZIP: &str = include_str!("../web/js/zip.js");
 const JS_HIGHLIGHT: &str = include_str!("../web/js/highlight.js");
 const JS_SINK: &str = include_str!("../web/js/sink.js");
@@ -41,6 +42,7 @@ pub fn asset_etag() -> &'static str {
             JS_PQ,
             JS_CRYPTO,
             JS_QR,
+            JS_JSQR,
             JS_ZIP,
             JS_HIGHLIGHT,
             JS_SINK,
@@ -202,6 +204,13 @@ pub async fn serve_static_path(path: &str, headers: HeaderMap) -> Response {
             "public, max-age=86400, stale-while-revalidate=604800",
             false,
             JS_QR,
+        ),
+        "js/jsqr.js" => respond_asset(
+            &headers,
+            "application/javascript; charset=utf-8",
+            "public, max-age=86400, stale-while-revalidate=604800",
+            false,
+            JS_JSQR,
         ),
         "js/zip.js" => respond_asset(
             &headers,

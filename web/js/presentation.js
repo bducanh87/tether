@@ -1,5 +1,5 @@
-import { t } from './i18n.js?v=1.5.3';
-import { randomId } from './crypto.js?v=1.5.3';
+import { t } from './i18n.js?v=1.5.4';
+import { randomId } from './crypto.js?v=1.5.4';
 
 const el = id => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 const colors = ['#52eac9', '#ffc76d', '#cbabff', '#76ceff', '#ff9ab5', '#b6eb7e'];

@@ -254,15 +254,106 @@ export class Presentation {
     const bar = el('remote-shortcuts');
     if (!bar) return;
     const toggle = el('remote-shortcuts-toggle');
+    // Restore saved position (percentage inside stage so it adapts to portrait/landscape)
+    const applyPos = (px, py) => {
+      const x = Math.max(2, Math.min(92, px));
+      const y = Math.max(2, Math.min(88, py));
+      bar.style.left = `${x}%`;
+      bar.style.top = `${y}%`;
+      bar.style.right = 'auto';
+      bar.style.bottom = 'auto';
+      bar.classList.toggle('tray-right', x < 50);
+    };
+    try {
+      const saved = JSON.parse(localStorage.getItem('tether.shortcutsPos') || 'null');
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) applyPos(saved.x, saved.y);
+    } catch {}
+
+    // Make #remote-shortcuts freely draggable (touch + mouse, works in 90°-rotated stage too)
+    let drag = null;
+    let suppressClick = false;
+    const startDrag = (clientX, clientY) => {
+      const stRect = this.stage.getBoundingClientRect();
+      const bRect = bar.getBoundingClientRect();
+      if (!stRect.width || !stRect.height) return;
+      const rotated = this.stage.classList.contains('stage-rotate');
+      const curX = rotated
+        ? ((bRect.top - stRect.top) / stRect.height) * 100
+        : ((bRect.left - stRect.left) / stRect.width) * 100;
+      const curY = rotated
+        ? (1 - (bRect.right - stRect.left) / stRect.width) * 100
+        : ((bRect.top - stRect.top) / stRect.height) * 100;
+      drag = { startX: clientX, startY: clientY, curX, curY, moved: false, rotated, stRect };
+    };
+    const moveDrag = (clientX, clientY) => {
+      if (!drag) return;
+      const dx = clientX - drag.startX;
+      const dy = clientY - drag.startY;
+      if (!drag.moved && Math.hypot(dx, dy) > 8) {
+        drag.moved = true;
+        bar.classList.add('dragging');
+      }
+      if (!drag.moved) return;
+      const dPctX = drag.rotated ? (dy / drag.stRect.height) * 100 : (dx / drag.stRect.width) * 100;
+      const dPctY = drag.rotated ? (-dx / drag.stRect.width) * 100 : (dy / drag.stRect.height) * 100;
+      drag.lastX = Math.max(2, Math.min(92, drag.curX + dPctX));
+      drag.lastY = Math.max(2, Math.min(88, drag.curY + dPctY));
+      applyPos(drag.lastX, drag.lastY);
+    };
+    const endDrag = () => {
+      if (!drag) return;
+      const wasMoved = drag.moved;
+      const lx = drag.lastX;
+      const ly = drag.lastY;
+      drag = null;
+      bar.classList.remove('dragging');
+      if (wasMoved) {
+        suppressClick = true;
+        setTimeout(() => { suppressClick = false; }, 120);
+        if (Number.isFinite(lx) && Number.isFinite(ly)) {
+          try { localStorage.setItem('tether.shortcutsPos', JSON.stringify({ x: Math.round(lx), y: Math.round(ly) })); } catch {}
+        }
+      }
+    };
+    bar.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) return;
+      e.stopPropagation();
+      startDrag(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+    bar.addEventListener('touchmove', e => {
+      if (!drag || e.touches.length !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    bar.addEventListener('touchend', () => endDrag(), { passive: true });
+    bar.addEventListener('touchcancel', () => endDrag(), { passive: true });
+    bar.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'touch') return;
+      e.stopPropagation();
+      startDrag(e.clientX, e.clientY);
+      try { bar.setPointerCapture?.(e.pointerId); } catch {}
+    });
+    bar.addEventListener('pointermove', e => {
+      if (e.pointerType === 'touch' || !drag) return;
+      moveDrag(e.clientX, e.clientY);
+    });
+    bar.addEventListener('pointerup', e => {
+      if (e.pointerType === 'touch') return;
+      endDrag();
+    });
+
     if (toggle) {
       toggle.onclick = e => {
         e.stopPropagation();
+        if (suppressClick) return;
         const open = bar.classList.toggle('open');
         toggle.setAttribute('aria-expanded', String(open));
         this.showControls();
       };
     }
     bar.addEventListener('click', e => {
+      if (suppressClick) { e.stopPropagation(); return; }
       const btn = e.target.closest('button[data-shortcut]');
       if (!btn || !this.driving) return;
       e.stopPropagation();
@@ -746,8 +837,25 @@ export class Presentation {
       if (event.key === 'Escape' && fitting) this.exitFullscreen();
     });
     for (const event of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(event, sync);
+    const wakeIfAllowed = event => {
+      // While actively controlling in fullscreen, keep the bottom toolbar hidden during screen
+      // interaction so it never blocks the taskbar or input boxes; only wake when interacting
+      // with the toolbar/shortcuts themselves or near the bottom edge.
+      if (this.driving && stage.classList.contains('expanded')) {
+        if (event.target?.closest?.('.meeting-tools, #remote-shortcuts')) return this.showControls();
+        const pt = event.touches?.[0] || event;
+        if (typeof pt?.clientY === 'number') {
+          const rect = stage.getBoundingClientRect();
+          const rotated = stage.classList.contains('stage-rotate');
+          const distFromBottom = rotated ? (pt.clientX - rect.left) : (rect.bottom - pt.clientY);
+          if (distFromBottom <= 48) return this.showControls();
+        }
+        return;
+      }
+      this.showControls();
+    };
     for (const event of ['pointermove', 'pointerdown', 'touchstart', 'focusin', 'keydown']) {
-      stage.addEventListener(event, () => this.showControls(), { passive: true });
+      stage.addEventListener(event, wakeIfAllowed, { passive: true });
     }
     this.bridge?.addEventListener('message', ({ data }) => {
       if (data === 'exit-fullscreen') this.exitFullscreen();

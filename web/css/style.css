@@ -2448,8 +2448,13 @@ input:focus, select:focus, textarea:focus {
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   border: 1px solid rgba(96, 244, 209, 0.25);
+  touch-action: none;
+  cursor: grab;
   transition: opacity .2s ease;
 }
+#remote-shortcuts.dragging { cursor: grabbing; opacity: 1 !important; }
+#remote-shortcuts.tray-right { flex-direction: row-reverse; }
+#remote-shortcuts.tray-right .remote-shortcuts-tray { padding-left: 0; padding-right: 2px; }
 #remote-shortcuts .remote-shortcuts-tray {
   display: none;
   align-items: center;
@@ -2644,7 +2649,7 @@ html.stage-fit #screen-stage.stage-rotate {
 #screen-stage.controls-idle .meeting-tools:not(:has(:focus-visible, .active-danger, .pending)) > * { pointer-events: none; }
 #screen-stage.expanded.controls-idle .meeting-tools:not(:has(:focus-visible, .pending)) { opacity: 0; }
 #screen-stage.expanded.controls-idle .meeting-tools:not(:has(:focus-visible, .pending)) > * { pointer-events: none; }
-#screen-stage.controls-idle #remote-shortcuts { opacity: 0; pointer-events: none; }
+#screen-stage.controls-idle #remote-shortcuts:not(.open):not(.dragging) { opacity: 0.35; }
 #meeting-pointers { position: absolute; pointer-events: none; overflow: hidden; touch-action: none; outline: none; }
 #meeting-pointers.interactive { pointer-events: auto; cursor: crosshair; }
 #meeting-pointers.driving { cursor: default; box-shadow: inset 0 0 0 3px #ff7854; }

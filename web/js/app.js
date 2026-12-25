@@ -5,7 +5,7 @@
 
 import { TetherClient } from './room.js?v=1.3.0';
 import { ScreenMonitor } from './screen.js?v=1.3.0';
-import { Meeting } from './meeting.js?v=1.3.4';
+import { Meeting } from './meeting.js?v=1.3.5';
 import { deriveRoomPasswordVerifier, randomId } from './crypto.js';
 import {
   t,

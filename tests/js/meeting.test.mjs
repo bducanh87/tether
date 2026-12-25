@@ -192,3 +192,90 @@ test('losing the original live monitor, room or peer immediately revokes control
     assert.deepEqual(posted, [{ assist: 'end' }]);
   }
 });
+
+test('manual portrait fullscreen stays active across visualViewport resizes while auto-rotate exits on portrait', async context => {
+  const prev = {
+    document: globalThis.document,
+    window: globalThis.window,
+    matchMedia: globalThis.matchMedia,
+    navigator: globalThis.navigator,
+    IntersectionObserver: globalThis.IntersectionObserver,
+  };
+  context.after(() => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete globalThis[k];
+      else Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+    }
+  });
+  const classList = () => {
+    const set = new Set();
+    return {
+      add: c => set.add(c),
+      remove: c => set.delete(c),
+      contains: c => set.has(c),
+      toggle: (c, force) => (force === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (force ? (set.add(c), true) : (set.delete(c), false))),
+    };
+  };
+  const rootClasses = classList();
+  const stageClasses = classList();
+  const button = { dataset: {}, title: '', onclick: null };
+  const stageListeners = {};
+  const stage = {
+    classList: stageClasses,
+    addEventListener: (e, fn) => { (stageListeners[e] ||= []).push(fn); },
+    scrollIntoView: () => {},
+  };
+  const video = { paused: false, onclick: null };
+  const vvListeners = [];
+  const orientListeners = [];
+  let isLand = false;
+  const media = {
+    get matches() { return isLand; },
+    addEventListener: (_e, fn) => orientListeners.push(fn),
+  };
+  globalThis.matchMedia = q => q.includes('landscape') ? media : { matches: true };
+  Object.defineProperty(globalThis, 'navigator', { value: { maxTouchPoints: 5 }, configurable: true });
+  let ioCb;
+  globalThis.IntersectionObserver = class { constructor(cb) { ioCb = cb; } observe() {} };
+  globalThis.window = {
+    get innerWidth() { return isLand ? 844 : 390; },
+    get innerHeight() { return isLand ? 390 : 844; },
+    addEventListener: () => {},
+    visualViewport: { addEventListener: (_e, fn) => vvListeners.push(fn) },
+  };
+  globalThis.document = {
+    hidden: false,
+    fullscreenEnabled: false,
+    documentElement: { classList: rootClasses },
+    getElementById: id => (id === 'stage-fullscreen' ? button : null),
+    addEventListener: () => {},
+    querySelector: () => null,
+  };
+  const p = Object.assign(Object.create(Presentation.prototype), {
+    stage, video, active: { stream: {} },
+    showControls: () => {},
+    updateZoom: () => {},
+    resumeVideo: () => {},
+    bindPlayback: () => {},
+  });
+  p.bindFullscreen();
+  ioCb([{ isIntersecting: true, intersectionRatio: 1 }]);
+
+  // 1. User taps fullscreen in portrait -> enters stage-fit and stays expanded after visualViewport resize
+  button.onclick();
+  assert.equal(stageClasses.contains('expanded'), true);
+  assert.equal(rootClasses.contains('stage-fit'), true);
+  for (const fn of vvListeners) fn();
+  assert.equal(stageClasses.contains('expanded'), true);
+  assert.equal(rootClasses.contains('stage-fit'), true);
+
+  // 2. Exit manual fullscreen, then rotate portrait -> landscape -> auto-enters, rotate back -> auto-exits
+  button.onclick();
+  assert.equal(stageClasses.contains('expanded'), false);
+  isLand = true;
+  for (const fn of orientListeners) fn();
+  assert.equal(stageClasses.contains('expanded'), true);
+  isLand = false;
+  for (const fn of orientListeners) fn();
+  assert.equal(stageClasses.contains('expanded'), false);
+});

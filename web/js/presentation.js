@@ -579,11 +579,17 @@ export class Presentation {
 
   applyZoom(fill) {
     const { video } = this;
-    const baseScale = fill ? coverZoom(this.stage.getBoundingClientRect(), video.videoWidth, video.videoHeight, this.bars) : 1;
-    const totalScale = baseScale * (this.userZoom || 1);
+    const rect = this.stage.getBoundingClientRect();
+    const baseScale = fill ? coverZoom(rect, video.videoWidth, video.videoHeight, this.bars) : 1;
+    const zoom = this.userZoom || 1;
+    const totalScale = baseScale * zoom;
+    const maxPanX = Math.max(0, ((rect.width || 0) * (zoom - 1)) / 2);
+    const maxPanY = Math.max(0, ((rect.height || 0) * (zoom - 1)) / 2);
+    this.panX = zoom <= 1.01 ? 0 : Math.max(-maxPanX, Math.min(maxPanX, this.panX || 0));
+    this.panY = zoom <= 1.01 ? 0 : Math.max(-maxPanY, Math.min(maxPanY, this.panY || 0));
     video.style.setProperty('--video-zoom', String(totalScale));
-    video.style.setProperty('--pan-x', `${Math.round(this.panX || 0)}px`);
-    video.style.setProperty('--pan-y', `${Math.round(this.panY || 0)}px`);
+    video.style.setProperty('--pan-x', `${Math.round(this.panX)}px`);
+    video.style.setProperty('--pan-y', `${Math.round(this.panY)}px`);
     this.layout();
   }
 
@@ -602,12 +608,16 @@ export class Presentation {
     const root = document.documentElement;
     const landscape = matchMedia('(orientation: landscape)');
     const touch = () => navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
+    const isLandscapeNow = () => landscape.matches || window.innerWidth > window.innerHeight;
     let fitting = false;
     let pending = false;
     let visible = false;
     let cancelled = false;
+    let manualFull = false;
+    let wasLandscape = isLandscapeNow();
     const sync = () => {
       const full = current() === stage || fitting;
+      if (!full) manualFull = false;
       const key = full ? 'screen.exit_fullscreen' : 'screen.fullscreen';
       stage.classList.toggle('expanded', full);
       root.classList.toggle('stage-fit', fitting);
@@ -619,7 +629,7 @@ export class Presentation {
     };
     this.exitFullscreen = () => {
       cancelled = true;
-      try { screen.orientation?.unlock?.(); } catch {}
+      manualFull = false;
       if (fitting) {
         fitting = false;
         sync();
@@ -632,15 +642,13 @@ export class Presentation {
     const enter = async automatic => {
       if (pending || current() || fitting || !this.active || document.pictureInPictureElement) return;
       cancelled = false;
+      manualFull = !automatic;
       pending = true;
       try {
         const request = stage.requestFullscreen || stage.webkitRequestFullscreen;
         if (!automatic && request && document.fullscreenEnabled !== false) {
           try {
             await request.call(stage);
-            if (touch() && this.driving) {
-              try { await screen.orientation?.lock?.('landscape'); } catch {}
-            }
             return;
           } catch { /* Fall back to viewport fullscreen below. */ }
         }
@@ -665,11 +673,13 @@ export class Presentation {
       visible = entry.isIntersecting && entry.intersectionRatio >= 0.25;
       if (visible) this.resumeVideo();
     }, { threshold: [0, 0.25] }).observe(stage);
-    const isLandscapeNow = () => landscape.matches || window.innerWidth > window.innerHeight;
     const rotate = () => {
+      const nowLandscape = isLandscapeNow();
+      if (nowLandscape === wasLandscape) return;
+      wasLandscape = nowLandscape;
       if (!touch() || !this.active) return;
-      if (!isLandscapeNow()) {
-        this.exitFullscreen();
+      if (!nowLandscape) {
+        if (!manualFull) this.exitFullscreen();
         return;
       }
       if ((!visible && !this.driving) || document.hidden || document.querySelector('.modal-backdrop:not(.hidden)') ||
@@ -688,14 +698,13 @@ export class Presentation {
       this.rotateTimer = setTimeout(rotate, 250);
     });
     window.visualViewport?.addEventListener('resize', () => {
-      clearTimeout(this.rotateTimer);
-      this.rotateTimer = setTimeout(rotate, 200);
+      if (stage.classList.contains('expanded')) this.updateZoom();
     });
     window.addEventListener('keydown', event => {
       if (event.key === 'Escape' && fitting) this.exitFullscreen();
     });
     for (const event of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(event, sync);
-    for (const event of ['pointermove', 'pointerdown', 'focusin', 'keydown']) {
+    for (const event of ['pointermove', 'pointerdown', 'touchstart', 'focusin', 'keydown']) {
       stage.addEventListener(event, () => this.showControls(), { passive: true });
     }
     this.bridge?.addEventListener('message', ({ data }) => {

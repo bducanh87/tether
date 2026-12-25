@@ -29,6 +29,7 @@ const OPEN: u32 = WM_APP + 2;
 const EXIT: u32 = WM_APP + 3;
 const BROWSER: u32 = WM_APP + 6;
 const RETRY_ICON: usize = 1;
+const HIDE_SHARE_BAR: usize = 3;
 const COPY: usize = 10;
 const QR: usize = 11;
 const PAUSE: usize = 12;
@@ -367,6 +368,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     );
                 }
                 WM_TIMER if wp.0 == RETRY_ICON => register_icon(&d.icon.get()),
+                WM_TIMER if wp.0 == HIDE_SHARE_BAR => d.hide_webview_share_bar(),
                 m if m != 0 && m == d.taskbar_created => register_icon(&d.icon.get()),
                 _ => return DefWindowProcW(hwnd, msg, wp, lp),
             }
@@ -607,6 +609,12 @@ impl Desktop {
             DESKTOP.with(|state| {
                 let Some(d) = state.get() else { return };
                 d.status.set(status);
+                if status.sharing {
+                    d.hide_webview_share_bar();
+                    SetTimer(Some(d.icon.get().hWnd), HIDE_SHARE_BAR, 500, None);
+                } else {
+                    let _ = KillTimer(Some(d.icon.get().hWnd), HIDE_SHARE_BAR);
+                }
                 if !status.online || !status.room || !status.sharing {
                     d.revoke();
                 }
@@ -663,6 +671,53 @@ impl Desktop {
         eprintln!("WebView2 unavailable: {err}");
         crate::launch_ui(&self.url, true);
     }
+
+    // Hide Edge WebView2's redundant bottom "is sharing your screen" floating bar
+    // (Tether already renders its own compact auto-hiding top pill & tray stop controls).
+    unsafe fn hide_webview_share_bar(&self) {
+        let Some(ctrl) = self.controller.borrow().as_ref().cloned() else {
+            return;
+        };
+        let Ok(view) = ctrl.CoreWebView2() else {
+            return;
+        };
+        let mut pid: u32 = 0;
+        if view.BrowserProcessId(&mut pid).is_err() || pid == 0 {
+            return;
+        }
+        let _ = EnumWindows(Some(hide_share_bar_enum), LPARAM(pid as isize));
+    }
+}
+
+unsafe extern "system" fn hide_share_bar_enum(hwnd: HWND, lp: LPARAM) -> windows::core::BOOL {
+    if !IsWindowVisible(hwnd).as_bool() {
+        return true.into();
+    }
+    let mut win_pid: u32 = 0;
+    let _ = GetWindowThreadProcessId(hwnd, Some(&mut win_pid));
+    if win_pid != lp.0 as u32 {
+        return true.into();
+    }
+    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    if (ex & WS_EX_TOPMOST.0) == 0 {
+        return true.into();
+    }
+    let mut rc = RECT::default();
+    if GetWindowRect(hwnd, &mut rc).is_err() {
+        return true.into();
+    }
+    let w = rc.right - rc.left;
+    let h = rc.bottom - rc.top;
+    // Edge WebView2's screen-sharing bar is a narrow topmost Chrome_WidgetWin_1 strip (~36-65px tall)
+    if (240..=960).contains(&w) && (24..=96).contains(&h) {
+        let mut cls = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut cls) as usize;
+        let name = String::from_utf16_lossy(&cls[..len]);
+        if name.starts_with("Chrome_WidgetWin_") {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+    true.into()
 }
 
 // Create the browser only on first open (or silently when Unattended Access is enabled).

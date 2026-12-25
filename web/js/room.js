@@ -21,15 +21,15 @@ import {
   fromBase64Url,
   utf8Encode,
   utf8Decode,
-} from './crypto.js?v=1.5.1';
-import { openDownloadSink } from './sink.js?v=1.5.1';
+} from './crypto.js?v=1.5.2';
+import { openDownloadSink } from './sink.js?v=1.5.2';
 import {
   serveOutgoingFile,
   receiveTransferAttempt,
   TransferError,
   serveOutgoingPreview,
   receiveIncomingPreview,
-} from './transfer.js?v=1.5.1';
+} from './transfer.js?v=1.5.2';
 
 const OUTGOING_CAP = 5;
 const OUTGOING_QUEUE_MAX = 64;

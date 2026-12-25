@@ -2889,7 +2889,12 @@ input:focus, select:focus, textarea:focus {
   border-radius: 6px;
 }
 #screen-stage:not(.expanded) #screen-video { cursor: zoom-in; }
-html.stage-fit, html.stage-fit body { overflow: hidden; overscroll-behavior: none; }
+html.stage-fit, html.stage-fit body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #000 !important;
+}
+html.stage-fit .bg-stage { display: none; }
 html.stage-fit .page { z-index: 90; }
 html.stage-fit #screen-panel {
   position: fixed;

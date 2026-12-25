@@ -1,5 +1,5 @@
-import { t } from './i18n.js?v=1.5.1';
-import { randomId } from './crypto.js?v=1.5.1';
+import { t } from './i18n.js?v=1.5.2';
+import { randomId } from './crypto.js?v=1.5.2';
 
 const el = id => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 const colors = ['#52eac9', '#ffc76d', '#cbabff', '#76ceff', '#ff9ab5', '#b6eb7e'];
@@ -1453,6 +1453,9 @@ export class Presentation {
       root.classList.toggle('stage-fit', fitting);
       stage.classList.toggle('expanded', full);
       stage.classList.toggle('stage-rotate', shouldRotate);
+      try {
+        document.querySelector?.('meta[name="theme-color"]')?.setAttribute('content', full ? '#000000' : '#06090f');
+      } catch {}
       this.syncConnectionBarUI?.();
       button.dataset.i18nTitle = key;
       button.title = t(key);
@@ -1494,6 +1497,7 @@ export class Presentation {
           } catch { /* Fall back to interactive viewport fullscreen below. */ }
         }
         if (!cancelled && this.active) {
+          try { window.scrollTo?.(0, 1); } catch {}
           fitting = true;
           if (!historyGuarded && typeof history !== 'undefined' && history.pushState) {
             try {

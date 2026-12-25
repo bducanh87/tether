@@ -2,9 +2,8 @@
   "name": "Tether — P2P E2EE Workspace",
   "short_name": "Tether",
   "description": "Zero-cloud P2P End-to-End Encrypted file transfer, LAN Radar, live media preview, clipboard/code studio, and screen sharing.",
-  "start_url": "/",
   "scope": "/",
-  "display": "standalone",
+  "display": "fullscreen",
   "background_color": "#081117",
   "theme_color": "#10b981",
   "icons": [
@@ -14,5 +13,7 @@
       "type": "image/svg+xml",
       "purpose": "any maskable"
     }
-  ]
+  ],
+  "id": "/",
+  "orientation": "landscape"
 }

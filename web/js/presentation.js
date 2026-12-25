@@ -377,9 +377,45 @@ export class Presentation {
     //    - 1 finger while driving: move finger = move Windows cursor (rê chuột), quick tap = left click,
     //      long-press (450ms) = right click.
     //    - 1 finger while zoomed & not driving/pointing: pan zoomed view.
+    const stopEdgePan = () => {
+      if (this._edgePanRaf) { cancelAnimationFrame(this._edgePanRaf); this._edgePanRaf = null; }
+    };
     const clearTouchOne = () => {
+      stopEdgePan();
       if (this._touchOne?.holdTimer) clearTimeout(this._touchOne.holdTimer);
       this._touchOne = null;
+    };
+    const startEdgePan = () => {
+      if (this._edgePanRaf) return;
+      const step = () => {
+        const st = this._touchOne;
+        if (!st || st.panMode || !this.driving || this.userZoom <= 1.01) {
+          this._edgePanRaf = null;
+          return;
+        }
+        const r = this.stage.getBoundingClientRect();
+        const edge = 58;
+        const speed = 13;
+        let sx = 0, sy = 0;
+        if (st.lastX - r.left < edge) sx = speed * (1 - Math.max(0, st.lastX - r.left) / edge);
+        else if (r.right - st.lastX < edge) sx = -speed * (1 - Math.max(0, r.right - st.lastX) / edge);
+        if (st.lastY - r.top < edge) sy = speed * (1 - Math.max(0, st.lastY - r.top) / edge);
+        else if (r.bottom - st.lastY < edge) sy = -speed * (1 - Math.max(0, r.bottom - st.lastY) / edge);
+        if (sx || sy) {
+          const rotated = this.stage.classList.contains('stage-rotate');
+          const dPanX = rotated ? sy : sx;
+          const dPanY = rotated ? -sx : sy;
+          const prevX = this.panX, prevY = this.panY;
+          this.setUserZoom(this.userZoom, this.panX + dPanX, this.panY + dPanY);
+          if (this.panX !== prevX || this.panY !== prevY) {
+            sendTouchPoint(st.lastX, st.lastY, 'move');
+          }
+          this._edgePanRaf = requestAnimationFrame(step);
+        } else {
+          this._edgePanRaf = null;
+        }
+      };
+      this._edgePanRaf = requestAnimationFrame(step);
     };
 
     const sendTouchPoint = (clientX, clientY, action) => {
@@ -502,6 +538,7 @@ export class Presentation {
             this.lastMove = performance.now();
             sendTouchPoint(t0.clientX, t0.clientY, 'move');
           }
+          if (this.driving && this.userZoom > 1.01) startEdgePan();
         }
       }
     }, { passive: false });
@@ -689,11 +726,13 @@ export class Presentation {
   applyZoom(fill) {
     const { video } = this;
     const rect = this.stage.getBoundingClientRect();
-    const baseScale = fill ? coverZoom(rect, video.videoWidth, video.videoHeight, this.bars) : 1;
+    const w = this.stage.clientWidth || rect.width || 0;
+    const h = this.stage.clientHeight || rect.height || 0;
+    const baseScale = fill ? coverZoom({ width: w, height: h }, video.videoWidth, video.videoHeight, this.bars) : 1;
     const zoom = this.userZoom || 1;
     const totalScale = baseScale * zoom;
-    const maxPanX = Math.max(0, ((rect.width || 0) * (zoom - 1)) / 2);
-    const maxPanY = Math.max(0, ((rect.height || 0) * (zoom - 1)) / 2);
+    const maxPanX = Math.max(0, (w * (zoom - 1)) / 2);
+    const maxPanY = Math.max(0, (h * (zoom - 1)) / 2);
     this.panX = zoom <= 1.01 ? 0 : Math.max(-maxPanX, Math.min(maxPanX, this.panX || 0));
     this.panY = zoom <= 1.01 ? 0 : Math.max(-maxPanY, Math.min(maxPanY, this.panY || 0));
     video.style.setProperty('--video-zoom', String(totalScale));
@@ -777,6 +816,12 @@ export class Presentation {
             if (touch()) {
               try { await screen.orientation?.lock?.('landscape'); } catch {}
             }
+            return;
+          } catch { /* Fall back to iOS native video or viewport fullscreen below. */ }
+        }
+        if (!automatic && !this.driving && !this.pointing && typeof video.webkitEnterFullscreen === 'function') {
+          try {
+            video.webkitEnterFullscreen();
             return;
           } catch { /* Fall back to viewport fullscreen below. */ }
         }

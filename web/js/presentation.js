@@ -353,38 +353,13 @@ export class Presentation {
         if (suppressClick) return;
         const open = bar.classList.toggle('open');
         toggle.setAttribute('aria-expanded', String(open));
-        this.showControls();
       };
     }
     bar.addEventListener('click', e => {
       if (suppressClick) { e.stopPropagation(); return; }
-      const tvBtn = e.target.closest('button[data-tv]');
-      if (tvBtn) {
-        e.stopPropagation();
-        const act = tvBtn.dataset.tv;
-        if (act === 'assist') this.assist();
-        else if (act === 'touchpad') {
-          this.touchpadMode = !this.touchpadMode;
-          try { localStorage.setItem('tether.touchpadMode', this.touchpadMode ? '1' : '0'); } catch {}
-          this.syncTouchpadUi();
-        }
-        else if (act === 'zoom-out') this.setUserZoom(this.userZoom - 0.5, this.panX, this.panY);
-        else if (act === 'zoom-reset') this.setUserZoom(1, 0, 0);
-        else if (act === 'zoom-in') this.setUserZoom(this.userZoom + 0.5, this.panX, this.panY);
-        else if (act === 'fill') el('stage-fill')?.click();
-        else if (act === 'sound') el('stage-sound')?.click();
-        else if (act === 'exit') {
-          bar.classList.remove('open');
-          toggle?.setAttribute('aria-expanded', 'false');
-          this.exitFullscreen();
-        }
-        this.showControls();
-        return;
-      }
       const btn = e.target.closest('button[data-shortcut]');
       if (!btn || !this.driving) return;
       e.stopPropagation();
-      this.showControls();
       const sc = btn.dataset.shortcut;
       if (sc === 'win+d') this.input({ action: 'key', key: 'd', meta: true });
       else if (sc === 'win+e') this.input({ action: 'key', key: 'e', meta: true });
@@ -397,36 +372,26 @@ export class Presentation {
       else if (sc === 'cad') this.input({ action: 'sas' });
       this.layer.focus({ preventScroll: true });
     });
-  }
 
-  syncTouchpadUi() {
-    el('tv-touchpad')?.classList.toggle('active-mode', !!this.touchpadMode);
-    const lbl = el('tv-touchpad-lbl');
-    if (lbl) lbl.textContent = this.touchpadMode ? 'Touchpad' : 'Chạm';
-    this.layer?.classList?.toggle('touchpad-on', !!this.touchpadMode);
+    const hideBtn = el('stage-tools-hide');
+    const pullBtn = el('stage-tools-pull');
+    if (hideBtn) {
+      hideBtn.onclick = e => {
+        e.stopPropagation();
+        this.stage.classList.add('tools-tucked');
+        pullBtn?.classList.remove('hidden');
+      };
+    }
+    if (pullBtn) {
+      pullBtn.onclick = e => {
+        e.stopPropagation();
+        this.stage.classList.remove('tools-tucked');
+        this.showControls();
+      };
+    }
   }
 
   bindPointerAndTouch() {
-    // Default to smooth TeamViewer-style Touchpad mode on mobile (toggleable in floating dock).
-    this.touchpadMode = true;
-    try {
-      const saved = localStorage.getItem('tether.touchpadMode');
-      if (saved === '0') this.touchpadMode = false;
-    } catch {}
-    this.cursorX = 0.5;
-    this.cursorY = 0.5;
-    const localCursor = document.createElement('div');
-    localCursor.className = 'tv-local-cursor';
-    localCursor.style.left = '50%';
-    localCursor.style.top = '50%';
-    this.layer.append(localCursor);
-    this.syncTouchpadUi();
-
-    const updateLocalCursor = () => {
-      localCursor.style.left = `${(this.cursorX * 100).toFixed(3)}%`;
-      localCursor.style.top = `${(this.cursorY * 100).toFixed(3)}%`;
-    };
-
     // 60fps requestAnimationFrame coalescing so mouse moves stay ultra-smooth with zero buffer lag
     let pendingMove = null;
     let moveRaf = null;
@@ -455,36 +420,16 @@ export class Presentation {
       if (this._touchOne?.holdTimer) clearTimeout(this._touchOne.holdTimer);
       this._touchOne = null;
     };
-    const panToKeepCursorVisible = () => {
-      if (this.userZoom <= 1.01) return;
-      const w = this.stage.clientWidth || 1;
-      const h = this.stage.clientHeight || 1;
-      const z = this.userZoom;
-      // Compute cursor offset from center in zoomed local stage pixels
-      const curOffX = (this.cursorX - 0.5) * w * z + this.panX;
-      const curOffY = (this.cursorY - 0.5) * h * z + this.panY;
-      const limX = w * 0.42;
-      const limY = h * 0.42;
-      let nextPanX = this.panX;
-      let nextPanY = this.panY;
-      if (curOffX > limX) nextPanX -= (curOffX - limX);
-      else if (curOffX < -limX) nextPanX += (-limX - curOffX);
-      if (curOffY > limY) nextPanY -= (curOffY - limY);
-      else if (curOffY < -limY) nextPanY += (-limY - curOffY);
-      if (nextPanX !== this.panX || nextPanY !== this.panY) {
-        this.setUserZoom(this.userZoom, nextPanX, nextPanY);
-      }
-    };
     const startEdgePan = () => {
       if (this._edgePanRaf) return;
       const step = () => {
         const st = this._touchOne;
-        if (!st || st.panMode || !this.driving || this.userZoom <= 1.01 || this.touchpadMode) {
+        if (!st || st.panMode || !this.driving || !this._canPan) {
           this._edgePanRaf = null;
           return;
         }
         const r = this.stage.getBoundingClientRect();
-        const edge = 58;
+        const edge = 56;
         const speed = 13;
         let sx = 0, sy = 0;
         if (st.lastX - r.left < edge) sx = speed * (1 - Math.max(0, st.lastX - r.left) / edge);
@@ -512,9 +457,6 @@ export class Presentation {
       if (relayout || !this.box) this.layout();
       const pt = position(this.box, clientX, clientY, this.stage.classList.contains('stage-rotate'));
       if (!pt) return;
-      this.cursorX = pt.x;
-      this.cursorY = pt.y;
-      updateLocalCursor();
       if (action === 'move') return queueMove(pt.x, pt.y);
       if (this.driving) this.input({ ...pt, action });
       if (this.pointing) {
@@ -526,12 +468,10 @@ export class Presentation {
     };
 
     this.stage.addEventListener('touchstart', e => {
-      if (e.target.closest('.meeting-tools, #remote-shortcuts')) return;
-      const bar = el('remote-shortcuts');
-      if (bar?.classList.contains('open')) {
-        bar.classList.remove('open');
-        el('remote-shortcuts-toggle')?.setAttribute('aria-expanded', 'false');
-      }
+      if (e.target.closest('.meeting-tools, #remote-shortcuts, #stage-tools-pull')) return;
+      const expanded = this.stage.classList.contains('expanded');
+      // Prevent iOS Safari swipe-back / pull-to-refresh / browser bounce while in fullscreen
+      if (expanded) e.preventDefault();
       if (e.touches.length === 2) {
         e.preventDefault();
         clearTouchOne();
@@ -564,39 +504,34 @@ export class Presentation {
             holdTimer: null,
           };
           if (this.driving) {
-            if (!this.touchpadMode) {
-              sendTouchPoint(t0.clientX, t0.clientY, 'move', false);
-            }
+            sendTouchPoint(t0.clientX, t0.clientY, 'move', false);
             state.holdTimer = setTimeout(() => {
               if (this._touchOne === state && !state.moved) {
                 state.longPressed = true;
                 try { navigator.vibrate?.(20); } catch {}
-                if (this.touchpadMode) {
-                  this.input({ x: this.cursorX, y: this.cursorY, action: 'right' });
-                } else {
-                  sendTouchPoint(state.lastX, state.lastY, 'right', false);
-                }
+                sendTouchPoint(state.lastX, state.lastY, 'right', false);
               }
             }, 420);
           } else {
             sendTouchPoint(t0.clientX, t0.clientY, 'click', false);
           }
           this._touchOne = state;
-        } else if (this.userZoom > 1.01) {
+        } else if (this._canPan || expanded) {
           e.preventDefault();
           this._touchOne = {
             panMode: true,
             startX: t0.clientX,
             startY: t0.clientY,
-            panX: this.panX,
-            panY: this.panY,
+            panX: this.panX || 0,
+            panY: this.panY || 0,
           };
         }
       }
     }, { passive: false });
 
     this.stage.addEventListener('touchmove', e => {
-      if (e.target.closest('.meeting-tools, #remote-shortcuts')) return;
+      if (e.target.closest('.meeting-tools, #remote-shortcuts, #stage-tools-pull')) return;
+      if (this.stage.classList.contains('expanded')) e.preventDefault();
       if (e.touches.length === 2) {
         e.preventDefault();
         clearTouchOne();
@@ -634,32 +569,14 @@ export class Presentation {
         if (this.driving || this.pointing) {
           e.preventDefault();
           const st = this._touchOne;
-          const stepX = t0.clientX - st.lastX;
-          const stepY = t0.clientY - st.lastY;
           st.lastX = t0.clientX;
           st.lastY = t0.clientY;
-          if (!st.moved && Math.hypot(t0.clientX - st.startX, t0.clientY - st.startY) > 14) {
+          if (!st.moved && Math.hypot(t0.clientX - st.startX, t0.clientY - st.startY) > 12) {
             st.moved = true;
             if (st.holdTimer) { clearTimeout(st.holdTimer); st.holdTimer = null; }
           }
-          if (this.driving && this.touchpadMode) {
-            const rotated = this.stage.classList.contains('stage-rotate');
-            const localDx = rotated ? stepY : stepX;
-            const localDy = rotated ? -stepX : stepY;
-            const boxW = (rotated ? this.box?.height : this.box?.width) || this.stage.clientWidth || 600;
-            const boxH = (rotated ? this.box?.width : this.box?.height) || this.stage.clientHeight || 340;
-            // Adaptive pointer acceleration: precise for slow moves, fast for broad sweeps
-            const speed = Math.hypot(localDx, localDy);
-            const gain = speed < 3 ? 0.9 : speed > 14 ? 1.65 : 1.3;
-            this.cursorX = Math.max(0, Math.min(1, this.cursorX + (localDx * gain) / boxW));
-            this.cursorY = Math.max(0, Math.min(1, this.cursorY + (localDy * gain) / boxH));
-            updateLocalCursor();
-            queueMove(this.cursorX, this.cursorY);
-            if (this.userZoom > 1.01) panToKeepCursorVisible();
-          } else {
-            sendTouchPoint(t0.clientX, t0.clientY, 'move', false);
-            if (this.driving && this.userZoom > 1.01) startEdgePan();
-          }
+          sendTouchPoint(t0.clientX, t0.clientY, 'move', false);
+          if (this.driving && this._canPan) startEdgePan();
         }
       }
     }, { passive: false });
@@ -669,12 +586,8 @@ export class Presentation {
       if (e.touches.length === 0 && this._touchOne) {
         const st = this._touchOne;
         clearTouchOne();
-        if (!st.panMode && this.driving && !st.moved && !st.longPressed && (performance.now() - st.startedAt) < 400) {
-          if (this.touchpadMode) {
-            this.input({ x: this.cursorX, y: this.cursorY, action: 'click' });
-          } else {
-            sendTouchPoint(st.lastX, st.lastY, 'click', false);
-          }
+        if (!st.panMode && this.driving && !st.moved && !st.longPressed && (performance.now() - st.startedAt) < 420) {
+          sendTouchPoint(st.lastX, st.lastY, 'click', false);
         }
       }
     };
@@ -805,8 +718,12 @@ export class Presentation {
   updateZoom() {
     const { video, stage, fillButton } = this;
     const expanded = stage.classList.contains('expanded');
-    // Default to Fit (100% of screen visible, zero top/bottom cropping); user can still toggle Fill [↔] manually.
-    const fill = !!(expanded && this.active && this.fillChoice === true);
+    const mobile = typeof navigator !== 'undefined' && (navigator.maxTouchPoints > 0 || matchMedia?.('(pointer: coarse)')?.matches);
+    const landscape = stage.clientWidth > stage.clientHeight || stage.classList.contains('stage-rotate');
+    // In mobile landscape/rotated fullscreen, default to Fill (100% edge-to-edge full screen like TeamViewer)
+    // while allowing full vertical/horizontal panning to reach the Windows Taskbar & Titlebar!
+    const fill = !!(expanded && this.active &&
+      (this.fillChoice ?? (mobile && landscape && video.videoWidth > video.videoHeight)));
     stage.classList.remove('desktop-fill');
     fillButton.setAttribute('aria-pressed', String(fill));
     fillButton.dataset.i18nTitle = fill ? 'screen.fit' : 'screen.fill';
@@ -856,10 +773,14 @@ export class Presentation {
     const baseScale = fill ? coverZoom({ width: w, height: h }, video.videoWidth, video.videoHeight, this.bars) : 1;
     const zoom = this.userZoom || 1;
     const totalScale = baseScale * zoom;
-    const maxPanX = Math.max(0, (w * (zoom - 1)) / 2);
-    const maxPanY = Math.max(0, (h * (zoom - 1)) / 2);
-    this.panX = zoom <= 1.01 ? 0 : Math.max(-maxPanX, Math.min(maxPanX, this.panX || 0));
-    this.panY = zoom <= 1.01 ? 0 : Math.max(-maxPanY, Math.min(maxPanY, this.panY || 0));
+    const basePic = picture({ left: 0, top: 0, width: w, height: h }, video.videoWidth, video.videoHeight);
+    const scaledW = (basePic ? basePic.width : w) * totalScale;
+    const scaledH = (basePic ? basePic.height : h) * totalScale;
+    const maxPanX = Math.max(0, (scaledW - w) / 2);
+    const maxPanY = Math.max(0, (scaledH - h) / 2);
+    this._canPan = maxPanX > 1 || maxPanY > 1;
+    this.panX = totalScale <= 1.01 ? 0 : Math.max(-maxPanX, Math.min(maxPanX, this.panX || 0));
+    this.panY = totalScale <= 1.01 ? 0 : Math.max(-maxPanY, Math.min(maxPanY, this.panY || 0));
     video.style.setProperty('--video-zoom', String(totalScale));
     video.style.setProperty('--pan-x', `${Math.round(this.panX)}px`);
     video.style.setProperty('--pan-y', `${Math.round(this.panY)}px`);
@@ -870,14 +791,7 @@ export class Presentation {
     clearTimeout(this.hideTimer);
     this.stage.classList.remove('controls-idle');
     if (this.active && !this.video?.paused) {
-      this.hideTimer = setTimeout(() => {
-        this.stage.classList.add('controls-idle');
-        const bar = typeof document !== 'undefined' ? document.getElementById?.('remote-shortcuts') : null;
-        if (bar?.classList?.contains('open')) {
-          bar.classList.remove('open');
-          document.getElementById?.('remote-shortcuts-toggle')?.setAttribute('aria-expanded', 'false');
-        }
-      }, 2500);
+      this.hideTimer = setTimeout(() => this.stage.classList.add('controls-idle'), 2500);
     }
   }
 
@@ -895,16 +809,18 @@ export class Presentation {
     let cancelled = false;
     let manualFull = false;
     let wasLandscape = isLandscapeNow();
+    let historyGuarded = false;
     const sync = () => {
       const full = current() === stage || fitting;
-      if (!full) manualFull = false;
+      if (!full) {
+        manualFull = false;
+        stage.classList.remove('tools-tucked');
+      }
       const isTouch = touch();
       const shouldRotate = !!(fitting && manualFull && isTouch && !isLandscapeNow());
       const key = full ? 'screen.exit_fullscreen' : 'screen.fullscreen';
-      // Apply stage-fit FIRST so #screen-panel expands to full viewport before measuring dimensions!
       root.classList.toggle('stage-fit', fitting);
       stage.classList.toggle('expanded', full);
-      stage.classList.toggle('tv-mode', !!(full && (isTouch || this.driving)));
       stage.classList.toggle('stage-rotate', shouldRotate);
       const vw = Math.round(window.visualViewport?.width || window.innerWidth || 0);
       const vh = Math.round(window.visualViewport?.height || window.innerHeight || 0);
@@ -912,7 +828,7 @@ export class Presentation {
         root.style.setProperty('--stage-vw', `${vw}px`);
         root.style.setProperty('--stage-vh', `${vh}px`);
       }
-      el('remote-shortcuts')?.classList.toggle('hidden', !(this.driving || (full && isTouch)));
+      el('remote-shortcuts')?.classList.toggle('hidden', !this.driving);
       button.dataset.i18nTitle = key;
       button.title = t(key);
       this.showControls();
@@ -927,6 +843,10 @@ export class Presentation {
         fitting = false;
         sync();
         stage.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      }
+      if (historyGuarded) {
+        historyGuarded = false;
+        try { if (history.state?.tetherFull) history.back(); } catch {}
       }
       if (current() !== stage && current() !== video) return;
       const exit = document.exitFullscreen || document.webkitExitFullscreen;
@@ -950,13 +870,24 @@ export class Presentation {
         }
         if (!cancelled && this.active) {
           fitting = true;
+          if (!historyGuarded && typeof history !== 'undefined' && history.pushState) {
+            try {
+              history.pushState({ tetherFull: 1 }, '');
+              historyGuarded = true;
+            } catch {}
+          }
           sync();
-          try { window.scrollTo?.(0, 1); } catch {}
         }
       } finally {
         pending = false;
       }
     };
+    window.addEventListener('popstate', () => {
+      if (historyGuarded) {
+        historyGuarded = false;
+        if (fitting || current() === stage) this.exitFullscreen();
+      }
+    });
     button.onclick = () => {
       if (stage.classList.contains('expanded')) return this.exitFullscreen();
       this.resumeVideo(true);
@@ -1006,25 +937,8 @@ export class Presentation {
       if (event.key === 'Escape' && fitting) this.exitFullscreen();
     });
     for (const event of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(event, sync);
-    const wakeIfAllowed = event => {
-      // While actively controlling in fullscreen, keep the bottom toolbar hidden during screen
-      // interaction so it never blocks the taskbar or input boxes; only wake when interacting
-      // with the toolbar/shortcuts themselves or near the bottom edge.
-      if (this.driving && stage.classList.contains('expanded')) {
-        if (event.target?.closest?.('.meeting-tools, #remote-shortcuts')) return this.showControls();
-        const pt = event.touches?.[0] || event;
-        if (typeof pt?.clientY === 'number') {
-          const rect = stage.getBoundingClientRect();
-          const rotated = stage.classList.contains('stage-rotate');
-          const distFromBottom = rotated ? (pt.clientX - rect.left) : (rect.bottom - pt.clientY);
-          if (distFromBottom <= 48) return this.showControls();
-        }
-        return;
-      }
-      this.showControls();
-    };
     for (const event of ['pointermove', 'pointerdown', 'touchstart', 'focusin', 'keydown']) {
-      stage.addEventListener(event, wakeIfAllowed, { passive: true });
+      stage.addEventListener(event, () => this.showControls(), { passive: true });
     }
     this.bridge?.addEventListener('message', ({ data }) => {
       if (data === 'exit-fullscreen') this.exitFullscreen();
@@ -1190,19 +1104,7 @@ export class Presentation {
     label.dataset.i18n = this.grant || this.driving ? 'meet.stopControl' : this.requested ? 'meet.cancel' : 'meet.control';
     label.textContent = t(label.dataset.i18n);
     el('meeting-pointer').setAttribute('aria-pressed', String(!!this.pointing));
-    const expanded = this.stage?.classList?.contains('expanded');
-    const isTouch = typeof navigator !== 'undefined' && (navigator.maxTouchPoints > 0 || matchMedia?.('(pointer: coarse)')?.matches);
-    this.stage?.classList?.toggle('tv-driving', !!this.driving);
-    this.stage?.classList?.toggle('tv-mode', !!(expanded && (isTouch || this.driving)));
-    el('remote-shortcuts')?.classList.toggle('hidden', !(this.driving || (expanded && isTouch)));
-    const tvAssist = el('tv-assist');
-    if (tvAssist) {
-      tvAssist.classList.toggle('hidden', !(this.grant || this.driving || this.requested || remote));
-      tvAssist.classList.toggle('active-danger', !!(this.grant || this.driving));
-      tvAssist.classList.toggle('pending', !!this.requested);
-      const lbl = el('tv-assist-lbl');
-      if (lbl) lbl.textContent = this.grant || this.driving ? 'Ngắt' : this.requested ? 'Đang chờ' : 'Điều khiển';
-    }
+    el('remote-shortcuts')?.classList.toggle('hidden', !this.driving);
     this.layer.classList.toggle('interactive', !!(this.pointing || this.driving));
     if (this.layer.classList.contains('driving') !== !!this.driving) {
       this.layer.classList.toggle('driving', !!this.driving);

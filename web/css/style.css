@@ -2436,32 +2436,62 @@ input:focus, select:focus, textarea:focus {
 }
 #remote-shortcuts {
   position: absolute;
-  top: max(10px, env(safe-area-inset-top));
-  right: max(10px, env(safe-area-inset-right));
+  top: max(8px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
   z-index: 25;
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  max-width: min(92%, 440px);
-  padding: 5px 6px;
-  border-radius: 10px;
-  background: rgba(6, 15, 25, 0.86);
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(6, 15, 25, 0.78);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
-  border: 1px solid rgba(96, 244, 209, 0.28);
+  border: 1px solid rgba(96, 244, 209, 0.25);
+  transition: opacity .2s ease;
+}
+#remote-shortcuts .remote-shortcuts-tray {
+  display: none;
+  align-items: center;
+  gap: 3px;
+  padding-left: 2px;
+}
+#remote-shortcuts.open .remote-shortcuts-tray {
+  display: flex;
 }
 #remote-shortcuts button {
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.08);
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
   color: #eaf7f4;
-  font: 600 11px/1 var(--font);
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 0;
+  border-radius: 999px;
   cursor: pointer;
   touch-action: manipulation;
 }
+#remote-shortcuts button svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#remote-shortcuts .shortcuts-toggle {
+  background: rgba(67, 230, 194, 0.14);
+  border-color: rgba(96, 244, 209, 0.35);
+  color: #60f4d1;
+}
+#remote-shortcuts.open .shortcuts-toggle {
+  background: rgba(67, 230, 194, 0.3);
+  color: #fff;
+}
 #remote-shortcuts button:hover, #remote-shortcuts button:active {
-  background: rgba(67, 230, 194, 0.25);
+  background: rgba(67, 230, 194, 0.28);
   border-color: #43e6c2;
   color: #fff;
 }
@@ -2515,7 +2545,6 @@ html.stage-fit #screen-panel {
   inset: 0;
   width: 100%;
   height: 100%;
-  height: 100dvh;
   max-width: none;
   margin: 0;
   padding: 0;
@@ -2526,9 +2555,19 @@ html.stage-fit #screen-panel {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   background: black;
+  overflow: hidden;
 }
 html.stage-fit #screen-panel > :not(#screen-stage) { display: none; }
-html.stage-fit #screen-stage { height: 100%; }
+html.stage-fit #screen-stage { width: 100%; height: 100%; }
+html.stage-fit #screen-stage.stage-rotate {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: var(--stage-vh, 100vh);
+  height: var(--stage-vw, 100vw);
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+}
 .screen-tabs:empty { display: none; }
 .meeting-tools {
   position: absolute;
@@ -2603,6 +2642,9 @@ html.stage-fit #screen-stage { height: 100%; }
 #meeting-record[aria-pressed=false] svg:last-child, #meeting-record[aria-pressed=true] svg:first-child { display: none; }
 #screen-stage.controls-idle .meeting-tools:not(:has(:focus-visible, .active-danger, .pending)) { opacity: 0; }
 #screen-stage.controls-idle .meeting-tools:not(:has(:focus-visible, .active-danger, .pending)) > * { pointer-events: none; }
+#screen-stage.expanded.controls-idle .meeting-tools:not(:has(:focus-visible, .pending)) { opacity: 0; }
+#screen-stage.expanded.controls-idle .meeting-tools:not(:has(:focus-visible, .pending)) > * { pointer-events: none; }
+#screen-stage.controls-idle #remote-shortcuts { opacity: 0; pointer-events: none; }
 #meeting-pointers { position: absolute; pointer-events: none; overflow: hidden; touch-action: none; outline: none; }
 #meeting-pointers.interactive { pointer-events: auto; cursor: crosshair; }
 #meeting-pointers.driving { cursor: default; box-shadow: inset 0 0 0 3px #ff7854; }

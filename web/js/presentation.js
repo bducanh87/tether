@@ -32,10 +32,14 @@ export function picture(rect, w, h) {
   return { width, height, left: rect.left + (rect.width - width) / 2, top: rect.top + (rect.height - height) / 2 };
 }
 
-export function position(box, x, y) {
+export function position(box, x, y, rotated = false) {
   if (!box) return null;
-  const point = { x: (x - box.left) / box.width, y: (y - box.top) / box.height };
-  return validPoint(point) ? point : null;
+  const raw = rotated
+    ? { x: (y - box.top) / box.height, y: 1 - (x - box.left) / box.width }
+    : { x: (x - box.left) / box.width, y: (y - box.top) / box.height };
+  if (!Number.isFinite(raw.x) || !Number.isFinite(raw.y)) return null;
+  if (raw.x < -1e-6 || raw.x > 1 + 1e-6 || raw.y < -1e-6 || raw.y > 1 + 1e-6) return null;
+  return { x: Math.max(0, Math.min(1, raw.x)), y: Math.max(0, Math.min(1, raw.y)) };
 }
 
 // Estimate symmetric black bars in the source itself, before object-fit.
@@ -249,9 +253,20 @@ export class Presentation {
   bindShortcutBar() {
     const bar = el('remote-shortcuts');
     if (!bar) return;
+    const toggle = el('remote-shortcuts-toggle');
+    if (toggle) {
+      toggle.onclick = e => {
+        e.stopPropagation();
+        const open = bar.classList.toggle('open');
+        toggle.setAttribute('aria-expanded', String(open));
+        this.showControls();
+      };
+    }
     bar.addEventListener('click', e => {
       const btn = e.target.closest('button[data-shortcut]');
       if (!btn || !this.driving) return;
+      e.stopPropagation();
+      this.showControls();
       const sc = btn.dataset.shortcut;
       if (sc === 'ctrl+c') this.input({ action: 'key', key: 'c', ctrl: true });
       else if (sc === 'ctrl+v') this.input({ action: 'key', key: 'v', ctrl: true });
@@ -278,7 +293,7 @@ export class Presentation {
 
     const sendTouchPoint = (clientX, clientY, action) => {
       this.layout();
-      const pt = position(this.box, clientX, clientY);
+      const pt = position(this.box, clientX, clientY, this.stage.classList.contains('stage-rotate'));
       if (!pt) return;
       if (this.driving) this.input({ ...pt, action });
       if (this.pointing) {
@@ -361,8 +376,11 @@ export class Presentation {
           return;
         }
         const nextZoom = this._pinchStart.zoom * (dist / this._pinchStart.dist);
-        const nextPanX = this._pinchStart.panX + (midX - this._pinchStart.midX);
-        const nextPanY = this._pinchStart.panY + (midY - this._pinchStart.midY);
+        const dx = midX - this._pinchStart.midX;
+        const dy = midY - this._pinchStart.midY;
+        const rotated = this.stage.classList.contains('stage-rotate');
+        const nextPanX = this._pinchStart.panX + (rotated ? dy : dx);
+        const nextPanY = this._pinchStart.panY + (rotated ? -dx : dy);
         this.setUserZoom(nextZoom, nextPanX, nextPanY);
         return;
       }
@@ -370,10 +388,13 @@ export class Presentation {
         const t0 = e.touches[0];
         if (this._touchOne.panMode) {
           e.preventDefault();
+          const dx = t0.clientX - this._touchOne.startX;
+          const dy = t0.clientY - this._touchOne.startY;
+          const rotated = this.stage.classList.contains('stage-rotate');
           this.setUserZoom(
             this.userZoom,
-            this._touchOne.panX + (t0.clientX - this._touchOne.startX),
-            this._touchOne.panY + (t0.clientY - this._touchOne.startY)
+            this._touchOne.panX + (rotated ? dy : dx),
+            this._touchOne.panY + (rotated ? -dx : dy)
           );
           return;
         }
@@ -531,11 +552,8 @@ export class Presentation {
   updateZoom() {
     const { video, stage, fillButton } = this;
     const expanded = stage.classList.contains('expanded');
-    const mobile = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
-    const landscape = stage.clientWidth > stage.clientHeight;
-    const fill = !!(expanded && this.active &&
-      (this.fillChoice ?? (mobile && landscape && video.videoWidth > video.videoHeight)));
-    // Use the exact same aspect-preserving coverZoom in Entire Screen & Remote Control as in Window mode.
+    // Default to Fit (100% of screen visible, zero top/bottom cropping); user can still toggle Fill [↔] manually.
+    const fill = !!(expanded && this.active && this.fillChoice === true);
     stage.classList.remove('desktop-fill');
     fillButton.setAttribute('aria-pressed', String(fill));
     fillButton.dataset.i18nTitle = fill ? 'screen.fit' : 'screen.fill';
@@ -597,7 +615,14 @@ export class Presentation {
     clearTimeout(this.hideTimer);
     this.stage.classList.remove('controls-idle');
     if (this.active && !this.video?.paused) {
-      this.hideTimer = setTimeout(() => this.stage.classList.add('controls-idle'), 2500);
+      this.hideTimer = setTimeout(() => {
+        this.stage.classList.add('controls-idle');
+        const bar = typeof document !== 'undefined' ? document.getElementById?.('remote-shortcuts') : null;
+        if (bar?.classList?.contains('open')) {
+          bar.classList.remove('open');
+          document.getElementById?.('remote-shortcuts-toggle')?.setAttribute('aria-expanded', 'false');
+        }
+      }, 2500);
     }
   }
 
@@ -618,8 +643,16 @@ export class Presentation {
     const sync = () => {
       const full = current() === stage || fitting;
       if (!full) manualFull = false;
+      const shouldRotate = !!(fitting && manualFull && touch() && !isLandscapeNow());
+      const vw = window.visualViewport?.width || window.innerWidth || 0;
+      const vh = window.visualViewport?.height || window.innerHeight || 0;
+      if (vw && vh && root.style?.setProperty) {
+        root.style.setProperty('--stage-vw', `${Math.round(vw)}px`);
+        root.style.setProperty('--stage-vh', `${Math.round(vh)}px`);
+      }
       const key = full ? 'screen.exit_fullscreen' : 'screen.fullscreen';
       stage.classList.toggle('expanded', full);
+      stage.classList.toggle('stage-rotate', shouldRotate);
       root.classList.toggle('stage-fit', fitting);
       button.dataset.i18nTitle = key;
       button.title = t(key);
@@ -630,6 +663,7 @@ export class Presentation {
     this.exitFullscreen = () => {
       cancelled = true;
       manualFull = false;
+      try { screen.orientation?.unlock?.(); } catch {}
       if (fitting) {
         fitting = false;
         sync();
@@ -649,12 +683,16 @@ export class Presentation {
         if (!automatic && request && document.fullscreenEnabled !== false) {
           try {
             await request.call(stage);
+            if (touch()) {
+              try { await screen.orientation?.lock?.('landscape'); } catch {}
+            }
             return;
           } catch { /* Fall back to viewport fullscreen below. */ }
         }
         if (!cancelled && this.active) {
           fitting = true;
           sync();
+          try { window.scrollTo?.(0, 1); } catch {}
         }
       } finally {
         pending = false;
@@ -675,6 +713,10 @@ export class Presentation {
     }, { threshold: [0, 0.25] }).observe(stage);
     const rotate = () => {
       const nowLandscape = isLandscapeNow();
+      if (stage.classList.contains('expanded')) {
+        sync();
+        setTimeout(() => { if (stage.classList.contains('expanded')) sync(); }, 180);
+      }
       if (nowLandscape === wasLandscape) return;
       wasLandscape = nowLandscape;
       if (!touch() || !this.active) return;
@@ -695,10 +737,10 @@ export class Presentation {
     else landscape.addListener(rotate);
     window.addEventListener('orientationchange', () => {
       clearTimeout(this.rotateTimer);
-      this.rotateTimer = setTimeout(rotate, 250);
+      this.rotateTimer = setTimeout(rotate, 220);
     });
     window.visualViewport?.addEventListener('resize', () => {
-      if (stage.classList.contains('expanded')) this.updateZoom();
+      if (stage.classList.contains('expanded')) sync();
     });
     window.addEventListener('keydown', event => {
       if (event.key === 'Escape' && fitting) this.exitFullscreen();
@@ -880,9 +922,21 @@ export class Presentation {
   }
 
   layout() {
+    const rotated = this.stage.classList.contains('stage-rotate');
     const rect = this.video.getBoundingClientRect();
-    this.box = picture(rect, this.video.videoWidth, this.video.videoHeight);
+    this.box = rotated
+      ? picture(rect, this.video.videoHeight, this.video.videoWidth)
+      : picture(rect, this.video.videoWidth, this.video.videoHeight);
     if (!this.box) return;
+    if (rotated) {
+      const local = picture({ left: 0, top: 0, width: this.stage.clientWidth, height: this.stage.clientHeight },
+        this.video.videoWidth, this.video.videoHeight);
+      if (local) {
+        Object.assign(this.layer.style, { left: local.left + 'px', top: local.top + 'px',
+          width: local.width + 'px', height: local.height + 'px' });
+      }
+      return;
+    }
     const stage = el('screen-stage').getBoundingClientRect();
     const { left, top, width, height } = this.box;
     Object.assign(this.layer.style, { left: left - stage.left + 'px', top: top - stage.top + 'px',
@@ -894,7 +948,7 @@ export class Presentation {
     if (!click && performance.now() - this.lastMove < 35) return;
     this.lastMove = performance.now();
     this.layout();
-    const point = position(this.box, event.clientX, event.clientY);
+    const point = position(this.box, event.clientX, event.clientY, this.stage.classList.contains('stage-rotate'));
     if (!point) return;
     if (this.driving) this.input({ ...point, action: click ? (event.button === 2 ? 'right' : 'click') : 'move' });
     if (this.pointing) {

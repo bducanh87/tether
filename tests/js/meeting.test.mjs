@@ -261,20 +261,30 @@ test('manual portrait fullscreen stays active across visualViewport resizes whil
   p.bindFullscreen();
   ioCb([{ isIntersecting: true, intersectionRatio: 1 }]);
 
-  // 1. User taps fullscreen in portrait -> enters stage-fit and stays expanded after visualViewport resize
+  // 1. User taps fullscreen in portrait -> enters stage-fit + auto-rotates to landscape (stage-rotate)
   button.onclick();
   assert.equal(stageClasses.contains('expanded'), true);
   assert.equal(rootClasses.contains('stage-fit'), true);
+  assert.equal(stageClasses.contains('stage-rotate'), true);
   for (const fn of vvListeners) fn();
   assert.equal(stageClasses.contains('expanded'), true);
   assert.equal(rootClasses.contains('stage-fit'), true);
+  assert.equal(stageClasses.contains('stage-rotate'), true);
 
-  // 2. Exit manual fullscreen, then rotate portrait -> landscape -> auto-enters, rotate back -> auto-exits
+  // 1b. Rotated 90-deg touch coordinate mapping maps portrait touch to landscape desktop 0..1
+  const rotBox = picture({ left: 0, top: 0, width: 390, height: 844 }, 1080, 1920);
+  assert.deepEqual(position(rotBox, 390, rotBox.top, true), { x: 0, y: 0 });
+  assert.deepEqual(position(rotBox, 0, rotBox.top + rotBox.height, true), { x: 1, y: 1 });
+  assert.deepEqual(position(rotBox, 195, 422, true), { x: 0.5, y: 0.5 });
+
+  // 2. Exit manual fullscreen, then rotate portrait -> landscape -> auto-enters (no CSS rotate), rotate back -> auto-exits
   button.onclick();
   assert.equal(stageClasses.contains('expanded'), false);
+  assert.equal(stageClasses.contains('stage-rotate'), false);
   isLand = true;
   for (const fn of orientListeners) fn();
   assert.equal(stageClasses.contains('expanded'), true);
+  assert.equal(stageClasses.contains('stage-rotate'), false);
   isLand = false;
   for (const fn of orientListeners) fn();
   assert.equal(stageClasses.contains('expanded'), false);

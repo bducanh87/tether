@@ -64,6 +64,8 @@ Section "${APP_NAME} (Core App)" SecCore
   Sleep 250
 
   SetOutPath "$INSTDIR"
+  Delete "$INSTDIR\${APP_EXE}.old"
+  Rename "$INSTDIR\${APP_EXE}" "$INSTDIR\${APP_EXE}.old"
   File "..\tether.exe"
   File "tether.ico"
   File "..\README.md"

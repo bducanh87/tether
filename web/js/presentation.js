@@ -466,20 +466,20 @@ export class Presentation {
     const landscape = stage.clientWidth > stage.clientHeight;
     const fill = !!(expanded && this.active &&
       (this.fillChoice ?? (mobile && landscape && video.videoWidth > video.videoHeight)));
-    // A controlled desktop keeps full edges when not manually zoomed in.
-    stage.classList.toggle('desktop-fill', fill && !!this.driving && this.userZoom <= 1.01);
+    // Use the exact same aspect-preserving coverZoom in Entire Screen & Remote Control as in Window mode.
+    stage.classList.remove('desktop-fill');
     fillButton.setAttribute('aria-pressed', String(fill));
     fillButton.dataset.i18nTitle = fill ? 'screen.fit' : 'screen.fill';
     fillButton.title = t(fillButton.dataset.i18nTitle);
-    if (fill && !this.driving && this.userZoom <= 1.01 && !this.sampleTimer) {
+    if (fill && this.userZoom <= 1.01 && !this.sampleTimer) {
       this.sampleTimer = setInterval(() => this.sampleBars(), 1000);
       this.sampleBars();
-    } else if (!fill || this.driving || this.userZoom > 1.01) {
+    } else if (!fill || this.userZoom > 1.01) {
       clearInterval(this.sampleTimer);
       this.sampleTimer = null;
       this.bars = this.candidate = undefined;
     }
-    this.applyZoom(fill && !this.driving);
+    this.applyZoom(fill);
   }
 
   sampleBars() {
@@ -803,8 +803,7 @@ export class Presentation {
 
   layout() {
     const rect = this.video.getBoundingClientRect();
-    this.box = this.stage.classList.contains('desktop-fill') ? rect :
-      picture(rect, this.video.videoWidth, this.video.videoHeight);
+    this.box = picture(rect, this.video.videoWidth, this.video.videoHeight);
     if (!this.box) return;
     const stage = el('screen-stage').getBoundingClientRect();
     const { left, top, width, height } = this.box;

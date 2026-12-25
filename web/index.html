@@ -8,8 +8,8 @@
   <title>Tether — Post-Quantum P2P E2EE File Transfer &amp; Live Workspace</title>
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/css/style.css?v=1.3.7">
-  <link rel="modulepreload" href="/js/app.js?v=1.3.7">
+  <link rel="stylesheet" href="/css/style.css?v=1.3.8">
+  <link rel="modulepreload" href="/js/app.js?v=1.3.8">
   <link rel="modulepreload" href="/js/room.js?v=1.3.0">
   <link rel="modulepreload" href="/js/i18n.js?v=1.3.0">
   <link rel="modulepreload" href="/js/crypto.js">
@@ -318,6 +318,9 @@
               <button type="button" id="tv-assist" data-tv="assist" title="Điều khiển (Control)" aria-label="Control">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg>
               </button>
+              <button type="button" id="tv-touchpad" data-tv="touchpad" title="Chế độ chuột: Touchpad / Chạm trực tiếp" aria-label="Touchpad mode">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15h18M12 15v5"/></svg>
+              </button>
               <button type="button" data-tv="zoom-out" title="Zoom Out" aria-label="Zoom out">−</button>
               <button type="button" id="tv-zoom-badge" class="tv-badge" data-tv="zoom-reset" title="Reset Zoom">1.0×</button>
               <button type="button" data-tv="zoom-in" title="Zoom In" aria-label="Zoom in">+</button>
@@ -332,6 +335,12 @@
               </button>
             </div>
             <div class="tv-row tv-row-keys">
+              <button type="button" data-shortcut="win+d" title="Show Desktop (Win+D)" aria-label="Show Desktop">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+              </button>
+              <button type="button" data-shortcut="win+e" title="File Explorer (Win+E)" aria-label="File Explorer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              </button>
               <button type="button" data-shortcut="ctrl+c" title="Copy (Ctrl+C)" aria-label="Ctrl+C">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               </button>
@@ -789,6 +798,6 @@
   <!-- Toast Stack -->
   <div id="toast-container" class="toast-stack" aria-live="polite"></div>
 
-  <script type="module" src="/js/app.js?v=1.3.7"></script>
+  <script type="module" src="/js/app.js?v=1.3.8"></script>
 </body>
 </html>

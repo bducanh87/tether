@@ -363,6 +363,11 @@ export class Presentation {
         e.stopPropagation();
         const act = tvBtn.dataset.tv;
         if (act === 'assist') this.assist();
+        else if (act === 'touchpad') {
+          this.touchpadMode = !this.touchpadMode;
+          try { localStorage.setItem('tether.touchpadMode', this.touchpadMode ? '1' : '0'); } catch {}
+          this.syncTouchpadUi();
+        }
         else if (act === 'zoom-out') this.setUserZoom(this.userZoom - 0.5, this.panX, this.panY);
         else if (act === 'zoom-reset') this.setUserZoom(1, 0, 0);
         else if (act === 'zoom-in') this.setUserZoom(this.userZoom + 0.5, this.panX, this.panY);
@@ -381,7 +386,9 @@ export class Presentation {
       e.stopPropagation();
       this.showControls();
       const sc = btn.dataset.shortcut;
-      if (sc === 'ctrl+c') this.input({ action: 'key', key: 'c', ctrl: true });
+      if (sc === 'win+d') this.input({ action: 'key', key: 'd', meta: true });
+      else if (sc === 'win+e') this.input({ action: 'key', key: 'e', meta: true });
+      else if (sc === 'ctrl+c') this.input({ action: 'key', key: 'c', ctrl: true });
       else if (sc === 'ctrl+v') this.input({ action: 'key', key: 'v', ctrl: true });
       else if (sc === 'ctrl+z') this.input({ action: 'key', key: 'z', ctrl: true });
       else if (sc === 'alt+tab') this.input({ action: 'key', key: 'Tab', alt: true });
@@ -392,13 +399,52 @@ export class Presentation {
     });
   }
 
+  syncTouchpadUi() {
+    el('tv-touchpad')?.classList.toggle('active-mode', !!this.touchpadMode);
+    this.layer?.classList?.toggle('touchpad-on', !!this.touchpadMode);
+  }
+
   bindPointerAndTouch() {
-    // 1. Native TouchEvent handling on #screen-stage (works 100% reliably on iOS Safari & Android Chrome
-    //    even during remote control when finger #2 lands outside the video box):
-    //    - 2 fingers: pinch-to-zoom (1.0x - 4.0x) + 2-finger pan (always enabled, including while driving!)
-    //    - 1 finger while driving: move finger = move Windows cursor (rê chuột), quick tap = left click,
-    //      long-press (450ms) = right click.
-    //    - 1 finger while zoomed & not driving/pointing: pan zoomed view.
+    // Default to smooth TeamViewer-style Touchpad mode on mobile (toggleable in floating dock).
+    this.touchpadMode = true;
+    try {
+      const saved = localStorage.getItem('tether.touchpadMode');
+      if (saved === '0') this.touchpadMode = false;
+    } catch {}
+    this.cursorX = 0.5;
+    this.cursorY = 0.5;
+    const localCursor = document.createElement('div');
+    localCursor.className = 'tv-local-cursor';
+    localCursor.style.left = '50%';
+    localCursor.style.top = '50%';
+    this.layer.append(localCursor);
+    this.syncTouchpadUi();
+
+    const updateLocalCursor = () => {
+      localCursor.style.left = `${(this.cursorX * 100).toFixed(3)}%`;
+      localCursor.style.top = `${(this.cursorY * 100).toFixed(3)}%`;
+    };
+
+    // 60fps requestAnimationFrame coalescing so mouse moves stay ultra-smooth with zero buffer lag
+    let pendingMove = null;
+    let moveRaf = null;
+    const queueMove = (x, y) => {
+      pendingMove = { x, y };
+      if (moveRaf) return;
+      moveRaf = requestAnimationFrame(() => {
+        moveRaf = null;
+        if (!pendingMove) return;
+        const pt = pendingMove;
+        pendingMove = null;
+        if (this.driving) this.input({ x: pt.x, y: pt.y, action: 'move' });
+        if (this.pointing) {
+          for (const link of this.owner.links.values()) {
+            if (link.ctx.controlDc.bufferedAmount < 4096) link.send('cursor', { target: this.target, x: pt.x, y: pt.y, click: false });
+          }
+        }
+      });
+    };
+
     const stopEdgePan = () => {
       if (this._edgePanRaf) { cancelAnimationFrame(this._edgePanRaf); this._edgePanRaf = null; }
     };
@@ -407,11 +453,31 @@ export class Presentation {
       if (this._touchOne?.holdTimer) clearTimeout(this._touchOne.holdTimer);
       this._touchOne = null;
     };
+    const panToKeepCursorVisible = () => {
+      if (this.userZoom <= 1.01) return;
+      const w = this.stage.clientWidth || 1;
+      const h = this.stage.clientHeight || 1;
+      const z = this.userZoom;
+      // Compute cursor offset from center in zoomed local stage pixels
+      const curOffX = (this.cursorX - 0.5) * w * z + this.panX;
+      const curOffY = (this.cursorY - 0.5) * h * z + this.panY;
+      const limX = w * 0.42;
+      const limY = h * 0.42;
+      let nextPanX = this.panX;
+      let nextPanY = this.panY;
+      if (curOffX > limX) nextPanX -= (curOffX - limX);
+      else if (curOffX < -limX) nextPanX += (-limX - curOffX);
+      if (curOffY > limY) nextPanY -= (curOffY - limY);
+      else if (curOffY < -limY) nextPanY += (-limY - curOffY);
+      if (nextPanX !== this.panX || nextPanY !== this.panY) {
+        this.setUserZoom(this.userZoom, nextPanX, nextPanY);
+      }
+    };
     const startEdgePan = () => {
       if (this._edgePanRaf) return;
       const step = () => {
         const st = this._touchOne;
-        if (!st || st.panMode || !this.driving || this.userZoom <= 1.01) {
+        if (!st || st.panMode || !this.driving || this.userZoom <= 1.01 || this.touchpadMode) {
           this._edgePanRaf = null;
           return;
         }
@@ -430,7 +496,7 @@ export class Presentation {
           const prevX = this.panX, prevY = this.panY;
           this.setUserZoom(this.userZoom, this.panX + dPanX, this.panY + dPanY);
           if (this.panX !== prevX || this.panY !== prevY) {
-            sendTouchPoint(st.lastX, st.lastY, 'move');
+            sendTouchPoint(st.lastX, st.lastY, 'move', true);
           }
           this._edgePanRaf = requestAnimationFrame(step);
         } else {
@@ -440,10 +506,14 @@ export class Presentation {
       this._edgePanRaf = requestAnimationFrame(step);
     };
 
-    const sendTouchPoint = (clientX, clientY, action) => {
-      this.layout();
+    const sendTouchPoint = (clientX, clientY, action, relayout = false) => {
+      if (relayout || !this.box) this.layout();
       const pt = position(this.box, clientX, clientY, this.stage.classList.contains('stage-rotate'));
       if (!pt) return;
+      this.cursorX = pt.x;
+      this.cursorY = pt.y;
+      updateLocalCursor();
+      if (action === 'move') return queueMove(pt.x, pt.y);
       if (this.driving) this.input({ ...pt, action });
       if (this.pointing) {
         const click = action === 'click' || action === 'right';
@@ -480,27 +550,34 @@ export class Presentation {
         if (this.driving || this.pointing) {
           e.preventDefault();
           this.layer.focus({ preventScroll: true });
+          this.layout(); // Cache box ONCE per gesture (zero reflow during drag!)
           const state = {
             startX: t0.clientX,
             startY: t0.clientY,
             lastX: t0.clientX,
             lastY: t0.clientY,
+            startedAt: performance.now(),
             moved: false,
             longPressed: false,
             holdTimer: null,
           };
           if (this.driving) {
-            // Move cursor immediately to touched spot, wait for tap/move/long-press before clicking
-            sendTouchPoint(t0.clientX, t0.clientY, 'move');
+            if (!this.touchpadMode) {
+              sendTouchPoint(t0.clientX, t0.clientY, 'move', false);
+            }
             state.holdTimer = setTimeout(() => {
               if (this._touchOne === state && !state.moved) {
                 state.longPressed = true;
                 try { navigator.vibrate?.(20); } catch {}
-                sendTouchPoint(state.lastX, state.lastY, 'right');
+                if (this.touchpadMode) {
+                  this.input({ x: this.cursorX, y: this.cursorY, action: 'right' });
+                } else {
+                  sendTouchPoint(state.lastX, state.lastY, 'right', false);
+                }
               }
-            }, 450);
+            }, 420);
           } else {
-            sendTouchPoint(t0.clientX, t0.clientY, 'click');
+            sendTouchPoint(t0.clientX, t0.clientY, 'click', false);
           }
           this._touchOne = state;
         } else if (this.userZoom > 1.01) {
@@ -555,17 +632,32 @@ export class Presentation {
         if (this.driving || this.pointing) {
           e.preventDefault();
           const st = this._touchOne;
+          const stepX = t0.clientX - st.lastX;
+          const stepY = t0.clientY - st.lastY;
           st.lastX = t0.clientX;
           st.lastY = t0.clientY;
-          if (!st.moved && Math.hypot(t0.clientX - st.startX, t0.clientY - st.startY) > 8) {
+          if (!st.moved && Math.hypot(t0.clientX - st.startX, t0.clientY - st.startY) > 14) {
             st.moved = true;
             if (st.holdTimer) { clearTimeout(st.holdTimer); st.holdTimer = null; }
           }
-          if (performance.now() - (this.lastMove || 0) >= 25) {
-            this.lastMove = performance.now();
-            sendTouchPoint(t0.clientX, t0.clientY, 'move');
+          if (this.driving && this.touchpadMode) {
+            const rotated = this.stage.classList.contains('stage-rotate');
+            const localDx = rotated ? stepY : stepX;
+            const localDy = rotated ? -stepX : stepY;
+            const boxW = (rotated ? this.box?.height : this.box?.width) || this.stage.clientWidth || 600;
+            const boxH = (rotated ? this.box?.width : this.box?.height) || this.stage.clientHeight || 340;
+            // Adaptive pointer acceleration: precise for slow moves, fast for broad sweeps
+            const speed = Math.hypot(localDx, localDy);
+            const gain = speed < 3 ? 0.9 : speed > 14 ? 1.65 : 1.3;
+            this.cursorX = Math.max(0, Math.min(1, this.cursorX + (localDx * gain) / boxW));
+            this.cursorY = Math.max(0, Math.min(1, this.cursorY + (localDy * gain) / boxH));
+            updateLocalCursor();
+            queueMove(this.cursorX, this.cursorY);
+            if (this.userZoom > 1.01) panToKeepCursorVisible();
+          } else {
+            sendTouchPoint(t0.clientX, t0.clientY, 'move', false);
+            if (this.driving && this.userZoom > 1.01) startEdgePan();
           }
-          if (this.driving && this.userZoom > 1.01) startEdgePan();
         }
       }
     }, { passive: false });
@@ -575,8 +667,12 @@ export class Presentation {
       if (e.touches.length === 0 && this._touchOne) {
         const st = this._touchOne;
         clearTouchOne();
-        if (!st.panMode && this.driving && !st.moved && !st.longPressed) {
-          sendTouchPoint(st.lastX, st.lastY, 'click');
+        if (!st.panMode && this.driving && !st.moved && !st.longPressed && (performance.now() - st.startedAt) < 400) {
+          if (this.touchpadMode) {
+            this.input({ x: this.cursorX, y: this.cursorY, action: 'click' });
+          } else {
+            sendTouchPoint(st.lastX, st.lastY, 'click', false);
+          }
         }
       }
     };
@@ -885,7 +981,7 @@ export class Presentation {
         if (!manualFull) this.exitFullscreen();
         return;
       }
-      if ((!visible && !this.driving) || document.hidden || document.querySelector('.modal-backdrop:not(.hidden)') ||
+      if (document.hidden || document.querySelector('.modal-backdrop:not(.hidden)') ||
           document.activeElement?.matches('input:not([type=range]), textarea, [contenteditable=true]')) return;
       enter(true);
       this.resumeVideo();
@@ -896,9 +992,10 @@ export class Presentation {
     };
     if (landscape.addEventListener) landscape.addEventListener('change', rotate);
     else landscape.addListener(rotate);
+    try { screen.orientation?.addEventListener?.('change', rotate); } catch {}
     window.addEventListener('orientationchange', () => {
       clearTimeout(this.rotateTimer);
-      this.rotateTimer = setTimeout(rotate, 220);
+      this.rotateTimer = setTimeout(rotate, 180);
     });
     window.visualViewport?.addEventListener('resize', () => {
       if (stage.classList.contains('expanded')) sync();
@@ -1208,7 +1305,8 @@ export class Presentation {
     if (!this.driving || this.video.paused || this.video.readyState < 2 || document.hidden ||
         this.video.srcObject !== this.active?.stream) return;
     const { link, token } = this.driving;
-    if (link.ctx.controlDc.bufferedAmount < 65536) link.send('input', { token, ...fields });
+    const limit = fields.action === 'move' ? 4096 : 65536;
+    if (link.ctx.controlDc.bufferedAmount < limit) link.send('input', { token, ...fields });
   }
 
   receive(link, msg) {

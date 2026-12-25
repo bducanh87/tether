@@ -245,9 +245,12 @@ export class Presentation {
 
   renderZoomBadge() {
     const resetBtn = el('stage-zoom-reset');
-    if (!resetBtn) return;
-    resetBtn.textContent = `${this.userZoom.toFixed(1)}×`;
-    resetBtn.classList.toggle('active-zoom', this.userZoom > 1.01);
+    if (resetBtn) {
+      resetBtn.textContent = `${this.userZoom.toFixed(1)}×`;
+      resetBtn.classList.toggle('active-zoom', this.userZoom > 1.01);
+    }
+    const tvBadge = el('tv-zoom-badge');
+    if (tvBadge) tvBadge.textContent = `${this.userZoom.toFixed(1)}×`;
   }
 
   bindShortcutBar() {
@@ -257,7 +260,8 @@ export class Presentation {
     // Restore saved position (percentage inside stage so it adapts to portrait/landscape)
     const applyPos = (px, py) => {
       const x = Math.max(2, Math.min(92, px));
-      const y = Math.max(2, Math.min(88, py));
+      const y = Math.max(4, Math.min(88, py));
+      bar.classList.add('moved');
       bar.style.left = `${x}%`;
       bar.style.top = `${y}%`;
       bar.style.right = 'auto';
@@ -354,6 +358,24 @@ export class Presentation {
     }
     bar.addEventListener('click', e => {
       if (suppressClick) { e.stopPropagation(); return; }
+      const tvBtn = e.target.closest('button[data-tv]');
+      if (tvBtn) {
+        e.stopPropagation();
+        const act = tvBtn.dataset.tv;
+        if (act === 'assist') this.assist();
+        else if (act === 'zoom-out') this.setUserZoom(this.userZoom - 0.5, this.panX, this.panY);
+        else if (act === 'zoom-reset') this.setUserZoom(1, 0, 0);
+        else if (act === 'zoom-in') this.setUserZoom(this.userZoom + 0.5, this.panX, this.panY);
+        else if (act === 'fill') el('stage-fill')?.click();
+        else if (act === 'sound') el('stage-sound')?.click();
+        else if (act === 'exit') {
+          bar.classList.remove('open');
+          toggle?.setAttribute('aria-expanded', 'false');
+          this.exitFullscreen();
+        }
+        this.showControls();
+        return;
+      }
       const btn = e.target.closest('button[data-shortcut]');
       if (!btn || !this.driving) return;
       e.stopPropagation();
@@ -433,6 +455,11 @@ export class Presentation {
 
     this.stage.addEventListener('touchstart', e => {
       if (e.target.closest('.meeting-tools, #remote-shortcuts')) return;
+      const bar = el('remote-shortcuts');
+      if (bar?.classList.contains('open')) {
+        bar.classList.remove('open');
+        el('remote-shortcuts-toggle')?.setAttribute('aria-expanded', 'false');
+      }
       if (e.touches.length === 2) {
         e.preventDefault();
         clearTouchOne();
@@ -773,17 +800,21 @@ export class Presentation {
     const sync = () => {
       const full = current() === stage || fitting;
       if (!full) manualFull = false;
-      const shouldRotate = !!(fitting && manualFull && touch() && !isLandscapeNow());
-      const vw = window.visualViewport?.width || window.innerWidth || 0;
-      const vh = window.visualViewport?.height || window.innerHeight || 0;
+      const isTouch = touch();
+      const shouldRotate = !!(fitting && manualFull && isTouch && !isLandscapeNow());
+      const panel = el('screen-panel');
+      const vw = panel?.clientWidth || window.visualViewport?.width || window.innerWidth || 0;
+      const vh = panel?.clientHeight || window.visualViewport?.height || window.innerHeight || 0;
       if (vw && vh && root.style?.setProperty) {
         root.style.setProperty('--stage-vw', `${Math.round(vw)}px`);
         root.style.setProperty('--stage-vh', `${Math.round(vh)}px`);
       }
       const key = full ? 'screen.exit_fullscreen' : 'screen.fullscreen';
       stage.classList.toggle('expanded', full);
+      stage.classList.toggle('tv-mode', !!(full && (isTouch || this.driving)));
       stage.classList.toggle('stage-rotate', shouldRotate);
       root.classList.toggle('stage-fit', fitting);
+      el('remote-shortcuts')?.classList.toggle('hidden', !(this.driving || (full && isTouch)));
       button.dataset.i18nTitle = key;
       button.title = t(key);
       this.showControls();
@@ -1060,7 +1091,17 @@ export class Presentation {
     label.dataset.i18n = this.grant || this.driving ? 'meet.stopControl' : this.requested ? 'meet.cancel' : 'meet.control';
     label.textContent = t(label.dataset.i18n);
     el('meeting-pointer').setAttribute('aria-pressed', String(!!this.pointing));
-    el('remote-shortcuts')?.classList.toggle('hidden', !this.driving);
+    const expanded = this.stage?.classList?.contains('expanded');
+    const isTouch = typeof navigator !== 'undefined' && (navigator.maxTouchPoints > 0 || matchMedia?.('(pointer: coarse)')?.matches);
+    this.stage?.classList?.toggle('tv-driving', !!this.driving);
+    this.stage?.classList?.toggle('tv-mode', !!(expanded && (isTouch || this.driving)));
+    el('remote-shortcuts')?.classList.toggle('hidden', !(this.driving || (expanded && isTouch)));
+    const tvAssist = el('tv-assist');
+    if (tvAssist) {
+      tvAssist.classList.toggle('hidden', !(this.grant || this.driving || this.requested || remote));
+      tvAssist.classList.toggle('active-danger', !!(this.grant || this.driving));
+      tvAssist.classList.toggle('pending', !!this.requested);
+    }
     this.layer.classList.toggle('interactive', !!(this.pointing || this.driving));
     if (this.layer.classList.contains('driving') !== !!this.driving) {
       this.layer.classList.toggle('driving', !!this.driving);

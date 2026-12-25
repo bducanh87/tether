@@ -8,8 +8,8 @@
   <title>Tether — Post-Quantum P2P E2EE File Transfer &amp; Live Workspace</title>
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/css/style.css?v=1.3.6">
-  <link rel="modulepreload" href="/js/app.js?v=1.3.6">
+  <link rel="stylesheet" href="/css/style.css?v=1.3.7">
+  <link rel="modulepreload" href="/js/app.js?v=1.3.7">
   <link rel="modulepreload" href="/js/room.js?v=1.3.0">
   <link rel="modulepreload" href="/js/i18n.js?v=1.3.0">
   <link rel="modulepreload" href="/js/crypto.js">
@@ -312,32 +312,51 @@
         <div id="stage-playback" class="hidden" role="status" data-i18n="screen.resume"></div>
         <div id="stage-recording" class="hidden"></div>
         <div id="assist-message" role="status" class="hidden"></div>
-        <div id="remote-shortcuts" class="remote-shortcuts hidden" role="toolbar" aria-label="Remote shortcuts">
+        <div id="remote-shortcuts" class="remote-shortcuts hidden" role="toolbar" aria-label="Remote controls">
           <div class="remote-shortcuts-tray">
-            <button type="button" data-shortcut="ctrl+c" title="Copy (Ctrl+C)" aria-label="Ctrl+C">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            </button>
-            <button type="button" data-shortcut="ctrl+v" title="Paste (Ctrl+V)" aria-label="Ctrl+V">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
-            </button>
-            <button type="button" data-shortcut="ctrl+z" title="Undo (Ctrl+Z)" aria-label="Ctrl+Z">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
-            </button>
-            <button type="button" data-shortcut="alt+tab" title="Switch Window (Alt+Tab)" aria-label="Alt+Tab">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="13" height="11" rx="2"/><path d="M8 19h11a2 2 0 0 0 2-2V9"/></svg>
-            </button>
-            <button type="button" data-shortcut="win" title="Start / Win" aria-label="Win">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
-            </button>
-            <button type="button" data-shortcut="esc" title="Escape (Esc)" aria-label="Esc">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-            </button>
-            <button type="button" data-shortcut="cad" title="Ctrl+Alt+Del" aria-label="Ctrl+Alt+Del">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4m0 4h.01"/></svg>
-            </button>
+            <div class="tv-row tv-row-actions">
+              <button type="button" id="tv-assist" data-tv="assist" title="Điều khiển (Control)" aria-label="Control">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg>
+              </button>
+              <button type="button" data-tv="zoom-out" title="Zoom Out" aria-label="Zoom out">−</button>
+              <button type="button" id="tv-zoom-badge" class="tv-badge" data-tv="zoom-reset" title="Reset Zoom">1.0×</button>
+              <button type="button" data-tv="zoom-in" title="Zoom In" aria-label="Zoom in">+</button>
+              <button type="button" id="tv-fill" data-tv="fill" title="Fit / Fill" aria-label="Fit or Fill">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3"/></svg>
+              </button>
+              <button type="button" id="tv-sound" data-tv="sound" title="Mute / Unmute" aria-label="Audio">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M16 8q4 4 0 8"/></svg>
+              </button>
+              <button type="button" data-tv="exit" title="Thoát Fullscreen" aria-label="Exit fullscreen">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2v4H2m8-4v4h4M6 14v-4H2m8 4v-4h4" stroke-width="1.8"/></svg>
+              </button>
+            </div>
+            <div class="tv-row tv-row-keys">
+              <button type="button" data-shortcut="ctrl+c" title="Copy (Ctrl+C)" aria-label="Ctrl+C">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button type="button" data-shortcut="ctrl+v" title="Paste (Ctrl+V)" aria-label="Ctrl+V">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+              </button>
+              <button type="button" data-shortcut="ctrl+z" title="Undo (Ctrl+Z)" aria-label="Ctrl+Z">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+              </button>
+              <button type="button" data-shortcut="alt+tab" title="Switch Window (Alt+Tab)" aria-label="Alt+Tab">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="13" height="11" rx="2"/><path d="M8 19h11a2 2 0 0 0 2-2V9"/></svg>
+              </button>
+              <button type="button" data-shortcut="win" title="Start / Win" aria-label="Win">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
+              </button>
+              <button type="button" data-shortcut="esc" title="Escape (Esc)" aria-label="Esc">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+              <button type="button" data-shortcut="cad" title="Ctrl+Alt+Del" aria-label="Ctrl+Alt+Del">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4m0 4h.01"/></svg>
+              </button>
+            </div>
           </div>
-          <button type="button" id="remote-shortcuts-toggle" class="shortcuts-toggle" title="Phím tắt (Shortcuts)" aria-expanded="false" aria-label="Shortcuts">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
+          <button type="button" id="remote-shortcuts-toggle" class="shortcuts-toggle" title="Điều khiển &amp; Phím tắt" aria-expanded="false" aria-label="Controls">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
         </div>
         <div class="meeting-tools" role="group" aria-labelledby="screen-source-label">
@@ -770,6 +789,6 @@
   <!-- Toast Stack -->
   <div id="toast-container" class="toast-stack" aria-live="polite"></div>
 
-  <script type="module" src="/js/app.js?v=1.3.6"></script>
+  <script type="module" src="/js/app.js?v=1.3.7"></script>
 </body>
 </html>

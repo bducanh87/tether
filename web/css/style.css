@@ -2890,9 +2890,11 @@ input:focus, select:focus, textarea:focus {
 }
 #screen-stage:not(.expanded) #screen-video { cursor: zoom-in; }
 html.stage-fit, html.stage-fit body {
-  overflow: hidden;
   overscroll-behavior: none;
   background: #000 !important;
+}
+html.stage-fit body {
+  min-height: 150vh;
 }
 html.stage-fit .bg-stage { display: none; }
 html.stage-fit .page { z-index: 90; }

@@ -1,5 +1,5 @@
-import { t } from './i18n.js?v=1.5.2';
-import { randomId } from './crypto.js?v=1.5.2';
+import { t } from './i18n.js?v=1.5.3';
+import { randomId } from './crypto.js?v=1.5.3';
 
 const el = id => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 const colors = ['#52eac9', '#ffc76d', '#cbabff', '#76ceff', '#ff9ab5', '#b6eb7e'];
@@ -1440,7 +1440,6 @@ export class Presentation {
     let cancelled = false;
     let keepOnPortrait = false;
     let wasLandscape = isLandscapeNow();
-    let historyGuarded = false;
     const sync = () => {
       const full = current() === stage || fitting;
       if (!full) {
@@ -1472,10 +1471,6 @@ export class Presentation {
         sync();
         stage.scrollIntoView({ block: 'nearest', behavior: 'instant' });
       }
-      if (historyGuarded) {
-        historyGuarded = false;
-        try { if (history.state?.tetherFull) history.back(); } catch {}
-      }
       if (current() !== stage && current() !== video) return;
       const exit = document.exitFullscreen || document.webkitExitFullscreen;
       exit?.call(document)?.catch(() => {});
@@ -1497,26 +1492,16 @@ export class Presentation {
           } catch { /* Fall back to interactive viewport fullscreen below. */ }
         }
         if (!cancelled && this.active) {
-          try { window.scrollTo?.(0, 1); } catch {}
+          try {
+            if ((window.scrollY || 0) < 40) window.scrollTo?.(0, 48);
+          } catch {}
           fitting = true;
-          if (!historyGuarded && typeof history !== 'undefined' && history.pushState) {
-            try {
-              history.pushState({ tetherFull: 1 }, '');
-              historyGuarded = true;
-            } catch {}
-          }
           sync();
         }
       } finally {
         pending = false;
       }
     };
-    window.addEventListener('popstate', () => {
-      if (historyGuarded) {
-        historyGuarded = false;
-        if (fitting || current() === stage) this.exitFullscreen();
-      }
-    });
     button.onclick = () => {
       if (stage.classList.contains('expanded')) return this.exitFullscreen();
       this.resumeVideo(true);
@@ -1538,6 +1523,16 @@ export class Presentation {
         this.fitTimer = setTimeout(() => { if (stage.classList.contains('expanded')) sync(); }, 180);
       }
       if (nowLandscape === wasLandscape) return;
+      if (nowLandscape && !wasLandscape && fitting) {
+        clearTimeout(this.landTimer);
+        this.landTimer = setTimeout(() => {
+          if (!stage.classList.contains('expanded')) return;
+          try {
+            if ((window.scrollY || 0) < 40) window.scrollTo?.(0, 48);
+          } catch {}
+          sync();
+        }, 120);
+      }
       wasLandscape = nowLandscape;
       if (!touch() || !this.active) return;
       if (!nowLandscape) {

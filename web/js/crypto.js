@@ -11,7 +11,7 @@ import {
   xwingDecapsulate,
   XWING_PK_BYTES,
   XWING_CT_BYTES,
-} from './pq.js?v=1.5.2';
+} from './pq.js?v=1.5.3';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();

@@ -237,9 +237,12 @@ test('manual portrait fullscreen stays active across visualViewport resizes whil
   Object.defineProperty(globalThis, 'navigator', { value: { maxTouchPoints: 5 }, configurable: true });
   let ioCb;
   globalThis.IntersectionObserver = class { constructor(cb) { ioCb = cb; } observe() {} };
+  const scrollCalls = [];
   globalThis.window = {
     get innerWidth() { return isLand ? 844 : 390; },
     get innerHeight() { return isLand ? 390 : 844; },
+    scrollY: 420,
+    scrollTo: (x, y) => { scrollCalls.push([x, y]); globalThis.window.scrollY = y; },
     addEventListener: () => {},
     visualViewport: { addEventListener: (_e, fn) => vvListeners.push(fn) },
   };
@@ -262,13 +265,26 @@ test('manual portrait fullscreen stays active across visualViewport resizes whil
   ioCb([{ isIntersecting: true, intersectionRatio: 1 }]);
 
   // 1. User taps fullscreen in portrait -> enters stage-fit + auto-rotates to landscape (stage-rotate)
+  // and preserves scrollY (never scrolls back up to y=1 which forces Safari chrome open)
   button.onclick();
   assert.equal(stageClasses.contains('expanded'), true);
   assert.equal(rootClasses.contains('stage-fit'), true);
   assert.equal(stageClasses.contains('stage-rotate'), true);
+  assert.equal(globalThis.window.scrollY, 420);
+  assert.deepEqual(scrollCalls, []);
   for (const fn of vvListeners) fn();
   assert.equal(stageClasses.contains('expanded'), true);
   assert.equal(rootClasses.contains('stage-fit'), true);
+  assert.equal(stageClasses.contains('stage-rotate'), true);
+
+  // Rotating from manual portrait fullscreen to landscape removes stage-rotate while staying expanded
+  isLand = true;
+  for (const fn of orientListeners) fn();
+  assert.equal(stageClasses.contains('expanded'), true);
+  assert.equal(stageClasses.contains('stage-rotate'), false);
+  isLand = false;
+  for (const fn of orientListeners) fn();
+  assert.equal(stageClasses.contains('expanded'), true);
   assert.equal(stageClasses.contains('stage-rotate'), true);
 
   // 1b. Rotated 90-deg touch coordinate mapping maps portrait touch to landscape desktop 0..1

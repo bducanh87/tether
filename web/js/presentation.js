@@ -817,13 +817,7 @@ export class Presentation {
               try { await screen.orientation?.lock?.('landscape'); } catch {}
             }
             return;
-          } catch { /* Fall back to iOS native video or viewport fullscreen below. */ }
-        }
-        if (!automatic && !this.driving && !this.pointing && typeof video.webkitEnterFullscreen === 'function') {
-          try {
-            video.webkitEnterFullscreen();
-            return;
-          } catch { /* Fall back to viewport fullscreen below. */ }
+          } catch { /* Fall back to interactive viewport fullscreen below. */ }
         }
         if (!cancelled && this.active) {
           fitting = true;

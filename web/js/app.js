@@ -5,7 +5,7 @@
 
 import { TetherClient } from './room.js?v=1.3.0';
 import { ScreenMonitor } from './screen.js?v=1.3.0';
-import { Meeting } from './meeting.js?v=1.4.1';
+import { Meeting } from './meeting.js?v=1.4.2';
 import { deriveRoomPasswordVerifier, randomId } from './crypto.js';
 import {
   t,
@@ -1794,6 +1794,7 @@ function bindDomEvents() {
       client.stopScreenShare();
     } else {
       try {
+        window.chrome?.webview?.postMessage({ assist: 'prepareshare' });
         await client.startScreenShare({ withAudio: true });
       } catch (err) {
         if (err?.name !== 'NotAllowedError') {

@@ -180,6 +180,10 @@ struct Desktop {
     assist: RefCell<Option<assist::Session>>,
     selected_monitor: Cell<usize>,
     assist_duration: Cell<u64>,
+    pre_approve: Cell<bool>,
+    picker_bar: Cell<Option<HWND>>,
+    picker_state: Cell<assist::PickerWatch>,
+    consent_card: Cell<Option<HWND>>,
     taskbar_created: u32,
     loading: Cell<bool>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
@@ -259,6 +263,10 @@ unsafe fn run(port: u16, show: bool) -> Result<()> {
             assist: RefCell::new(None),
             selected_monitor: Cell::new(saved_cfg.monitor),
             assist_duration: Cell::new(saved_cfg.duration_secs),
+            pre_approve: Cell::new(false),
+            picker_bar: Cell::new(None),
+            picker_state: Cell::new(assist::PickerWatch::Idle),
+            consent_card: Cell::new(None),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             loading: Cell::new(false),
             controller: RefCell::new(None),
@@ -335,8 +343,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     }
                 }
                 assist::PROMPT => d.confirm_control(),
+                assist::CONSENT_ACCEPT => d.finish_consent(true, wp.0 as u64, false),
+                assist::CONSENT_DECLINE => d.finish_consent(false, 0, wp.0 == 1),
+                assist::PICKER_TOGGLE => d.apply_picker_toggle(wp.0 != 0, lp.0 as u64),
                 assist::DISCONNECT => d.revoke(),
                 WM_TIMER if wp.0 == assist::WATCH => d.check_control(),
+                WM_TIMER if wp.0 == assist::WATCH_PICKER => d.sync_picker_bar(),
                 WM_HOTKEY if wp.0 == assist::STOP as usize => d.revoke(),
                 WM_DISPLAYCHANGE => {
                     d.revoke();
@@ -614,6 +626,9 @@ impl Desktop {
                     SetTimer(Some(d.icon.get().hWnd), HIDE_SHARE_BAR, 500, None);
                 } else {
                     let _ = KillTimer(Some(d.icon.get().hWnd), HIDE_SHARE_BAR);
+                    if matches!(d.picker_state.get(), assist::PickerWatch::Idle) {
+                        d.pre_approve.set(false);
+                    }
                 }
                 if !status.online || !status.room || !status.sharing {
                     d.revoke();

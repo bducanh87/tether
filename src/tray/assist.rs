@@ -7,6 +7,9 @@ use super::*;
 use crate::service::RawInputEvent;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, DrawTextW,
     EndPaint, FillRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn,
@@ -17,8 +20,116 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub(super) const PROMPT: u32 = WM_APP + 4;
 pub(super) const DISCONNECT: u32 = WM_APP + 5;
+pub(super) const CONSENT_ACCEPT: u32 = WM_APP + 7;
+pub(super) const CONSENT_DECLINE: u32 = WM_APP + 8;
+pub(super) const PICKER_TOGGLE: u32 = WM_APP + 9;
 pub(super) const WATCH: usize = 2;
+pub(super) const WATCH_PICKER: usize = 4;
 pub(super) const STOP: i32 = 91;
+
+#[derive(Clone, Copy)]
+pub(super) enum PickerWatch {
+    Idle,
+    WaitingOpen(Instant),
+    Attached,
+    WaitingShareStart(Instant),
+}
+
+const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+    COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
+}
+
+unsafe fn fill_color(hdc: windows::Win32::Graphics::Gdi::HDC, rc: &RECT, color: COLORREF) {
+    let brush = CreateSolidBrush(color);
+    let _ = FillRect(hdc, rc, brush);
+    let _ = DeleteObject(brush.into());
+}
+
+unsafe fn stroke_rect(
+    hdc: windows::Win32::Graphics::Gdi::HDC,
+    rc: &RECT,
+    color: COLORREF,
+    t: i32,
+) {
+    let brush = CreateSolidBrush(color);
+    let _ = FillRect(
+        hdc,
+        &RECT {
+            left: rc.left,
+            top: rc.top,
+            right: rc.right,
+            bottom: rc.top + t,
+        },
+        brush,
+    );
+    let _ = FillRect(
+        hdc,
+        &RECT {
+            left: rc.left,
+            top: rc.bottom - t,
+            right: rc.right,
+            bottom: rc.bottom,
+        },
+        brush,
+    );
+    let _ = FillRect(
+        hdc,
+        &RECT {
+            left: rc.left,
+            top: rc.top,
+            right: rc.left + t,
+            bottom: rc.bottom,
+        },
+        brush,
+    );
+    let _ = FillRect(
+        hdc,
+        &RECT {
+            left: rc.right - t,
+            top: rc.top,
+            right: rc.right,
+            bottom: rc.bottom,
+        },
+        brush,
+    );
+    let _ = DeleteObject(brush.into());
+}
+
+unsafe fn make_ui_font(px: i32, weight: i32) -> HFONT {
+    CreateFontW(
+        -px,
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
+        (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+        w!("Segoe UI"),
+    )
+}
+
+unsafe fn round_popup_corners(hwnd: HWND, w: i32, h: i32, radius: i32) {
+    let pref = DWMWCP_ROUND;
+    if DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE,
+        (&pref as *const _) as *const _,
+        std::mem::size_of_val(&pref) as u32,
+    )
+    .is_err()
+    {
+        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius, radius);
+        if !rgn.is_invalid() {
+            let _ = SetWindowRgn(hwnd, Some(rgn), true);
+        }
+    }
+}
 
 const BAR_TIMER: usize = 101;
 const BAR_W_EXPANDED: i32 = 236;
@@ -266,10 +377,783 @@ unsafe fn create_stop_bar(hwnd: HWND) -> Result<HWND> {
     Ok(bar)
 }
 
+const PICKER_BAR_TIMER: usize = 102;
+const CONSENT_TIMER: usize = 103;
+const DURATIONS: [(u64, &str); 3] = [(300, "5 phút"), (1800, "30 phút"), (0, "Không giới hạn")];
+
+fn pt_in(rc: &RECT, x: i32, y: i32) -> bool {
+    x >= rc.left && x < rc.right && y >= rc.top && y < rc.bottom
+}
+
+unsafe fn draw_str(
+    hdc: windows::Win32::Graphics::Gdi::HDC,
+    font: HFONT,
+    color: COLORREF,
+    rc: &RECT,
+    text: &str,
+    center: bool,
+) {
+    let prev = (!font.is_invalid()).then(|| SelectObject(hdc, font.into()));
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, color);
+    let mut buf: Vec<u16> = text.encode_utf16().collect();
+    let mut box_rc = *rc;
+    let fmt = if center {
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE
+    } else {
+        DT_VCENTER | DT_SINGLELINE
+    };
+    let _ = DrawTextW(hdc, &mut buf, &mut box_rc, fmt);
+    if let Some(old) = prev {
+        let _ = SelectObject(hdc, old);
+    }
+}
+
+struct PickerBarState {
+    owner: HWND,
+    dpi: i32,
+    enabled: bool,
+    duration: u64,
+    hover_zone: i32, // -1 none, 0 toggle, 1..=3 duration pills
+    font_main: HFONT,
+    font_small: HFONT,
+}
+
+impl PickerBarState {
+    fn sc(&self, px: i32) -> i32 {
+        (px * self.dpi + 48) / 96
+    }
+
+    fn pill_rects(&self, w: i32, h: i32) -> [RECT; 3] {
+        let pad_r = self.sc(12);
+        let pill_h = self.sc(26);
+        let top = (h - pill_h) / 2;
+        let bottom = top + pill_h;
+        let w2 = self.sc(96);
+        let w1 = self.sc(60);
+        let w0 = self.sc(54);
+        let gap = self.sc(5);
+        let r2 = RECT {
+            left: w - pad_r - w2,
+            top,
+            right: w - pad_r,
+            bottom,
+        };
+        let r1 = RECT {
+            left: r2.left - gap - w1,
+            top,
+            right: r2.left - gap,
+            bottom,
+        };
+        let r0 = RECT {
+            left: r1.left - gap - w0,
+            top,
+            right: r1.left - gap,
+            bottom,
+        };
+        [r0, r1, r2]
+    }
+}
+
+unsafe extern "system" fn picker_bar_proc(
+    bar: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    let st = &mut *(data as *mut PickerBarState);
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_SETCURSOR => {
+            if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                SetCursor(Some(cur));
+                return LRESULT(1);
+            }
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(bar, &mut ps);
+            if !hdc.is_invalid() {
+                let mut rc = RECT::default();
+                let _ = GetClientRect(bar, &mut rc);
+                let bg = if st.enabled {
+                    rgb(13, 28, 34)
+                } else {
+                    rgb(22, 27, 36)
+                };
+                fill_color(hdc, &rc, bg);
+                let border = if st.enabled {
+                    rgb(16, 185, 129)
+                } else if st.hover_zone == 0 {
+                    rgb(75, 98, 128)
+                } else {
+                    rgb(52, 66, 86)
+                };
+                stroke_rect(hdc, &rc, border, 1);
+
+                // Modern switch track + thumb on the left
+                let sw_w = st.sc(36);
+                let sw_h = st.sc(20);
+                let sw_x = st.sc(14);
+                let sw_y = (rc.bottom - sw_h) / 2;
+                let sw_rc = RECT {
+                    left: sw_x,
+                    top: sw_y,
+                    right: sw_x + sw_w,
+                    bottom: sw_y + sw_h,
+                };
+                fill_color(
+                    hdc,
+                    &sw_rc,
+                    if st.enabled {
+                        rgb(16, 185, 129)
+                    } else {
+                        rgb(55, 68, 87)
+                    },
+                );
+                let pad = st.sc(3);
+                let knob = sw_h - pad * 2;
+                let kx = if st.enabled {
+                    sw_rc.right - pad - knob
+                } else {
+                    sw_rc.left + pad
+                };
+                fill_color(
+                    hdc,
+                    &RECT {
+                        left: kx,
+                        top: sw_y + pad,
+                        right: kx + knob,
+                        bottom: sw_y + pad + knob,
+                    },
+                    rgb(248, 250, 252),
+                );
+
+                let pills = st.pill_rects(rc.right, rc.bottom);
+                let text_rc = RECT {
+                    left: sw_rc.right + st.sc(10),
+                    top: 0,
+                    right: (pills[0].left - st.sc(8)).max(sw_rc.right + st.sc(40)),
+                    bottom: rc.bottom,
+                };
+                let label = if st.enabled {
+                    "Đã bật điều khiển chuột & bàn phím từ xa"
+                } else {
+                    "Cấp quyền điều khiển chuột & bàn phím luôn"
+                };
+                let label_color = if st.enabled {
+                    rgb(96, 244, 209)
+                } else {
+                    rgb(232, 240, 248)
+                };
+                draw_str(hdc, st.font_main, label_color, &text_rc, label, false);
+
+                for (idx, ((secs, title), prc)) in DURATIONS.iter().zip(pills.iter()).enumerate() {
+                    let selected = st.enabled && st.duration == *secs;
+                    let hovered = st.hover_zone == (idx as i32 + 1);
+                    let p_bg = if selected {
+                        rgb(16, 72, 60)
+                    } else if hovered {
+                        rgb(38, 52, 72)
+                    } else {
+                        rgb(28, 37, 50)
+                    };
+                    let p_bd = if selected {
+                        rgb(16, 185, 129)
+                    } else {
+                        rgb(60, 76, 98)
+                    };
+                    let p_fg = if selected {
+                        rgb(96, 244, 209)
+                    } else {
+                        rgb(186, 201, 218)
+                    };
+                    fill_color(hdc, prc, p_bg);
+                    stroke_rect(hdc, prc, p_bd, 1);
+                    draw_str(hdc, st.font_small, p_fg, prc, title, true);
+                }
+                let _ = EndPaint(bar, &ps);
+            }
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == PICKER_BAR_TIMER => {
+            let mut pt = POINT::default();
+            let mut wrc = RECT::default();
+            if GetCursorPos(&mut pt).is_ok() && GetWindowRect(bar, &mut wrc).is_ok() {
+                let mut zone = -1;
+                if pt_in(&wrc, pt.x, pt.y) {
+                    let lx = pt.x - wrc.left;
+                    let ly = pt.y - wrc.top;
+                    let pills = st.pill_rects(wrc.right - wrc.left, wrc.bottom - wrc.top);
+                    zone = 0;
+                    for (i, prc) in pills.iter().enumerate() {
+                        if pt_in(prc, lx, ly) {
+                            zone = i as i32 + 1;
+                            break;
+                        }
+                    }
+                }
+                if zone != st.hover_zone {
+                    st.hover_zone = zone;
+                    let _ = InvalidateRect(Some(bar), None, false);
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let lx = (lp.0 & 0xffff) as i16 as i32;
+            let ly = ((lp.0 >> 16) & 0xffff) as i16 as i32;
+            let mut rc = RECT::default();
+            let _ = GetClientRect(bar, &mut rc);
+            let pills = st.pill_rects(rc.right, rc.bottom);
+            let mut hit_pill = None;
+            for (i, prc) in pills.iter().enumerate() {
+                if pt_in(prc, lx, ly) {
+                    hit_pill = Some(DURATIONS[i].0);
+                    break;
+                }
+            }
+            if let Some(dur) = hit_pill {
+                st.duration = dur;
+                st.enabled = true;
+            } else {
+                st.enabled = !st.enabled;
+            }
+            let _ = PostMessageW(
+                Some(st.owner),
+                PICKER_TOGGLE,
+                WPARAM(usize::from(st.enabled)),
+                LPARAM(st.duration as isize),
+            );
+            let _ = InvalidateRect(Some(bar), None, false);
+            return LRESULT(0);
+        }
+        WM_NCDESTROY => {
+            let _ = KillTimer(Some(bar), PICKER_BAR_TIMER);
+            let _ = RemoveWindowSubclass(bar, Some(picker_bar_proc), id);
+            if !st.font_main.is_invalid() {
+                let _ = DeleteObject(st.font_main.into());
+            }
+            if !st.font_small.is_invalid() {
+                let _ = DeleteObject(st.font_small.into());
+            }
+            drop(Box::from_raw(data as *mut PickerBarState));
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefSubclassProc(bar, msg, wp, lp)
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn create_picker_bar(
+    owner: HWND,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    dpi: i32,
+    enabled: bool,
+    duration: u64,
+) -> Result<HWND> {
+    let bar = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        w!("STATIC"),
+        w!("Tether · Quyền điều khiển"),
+        WS_POPUP | WS_VISIBLE | WINDOW_STYLE(0x0100),
+        x,
+        y,
+        w,
+        h,
+        None,
+        None,
+        None,
+        None,
+    )?;
+    let norm_dur = match duration {
+        0 | 300 | 1800 => duration,
+        _ => 0,
+    };
+    let font_main = make_ui_font((13 * dpi + 48) / 96, 600);
+    let font_small = make_ui_font((11 * dpi + 48) / 96, 600);
+    let state = Box::into_raw(Box::new(PickerBarState {
+        owner,
+        dpi,
+        enabled,
+        duration: norm_dur,
+        hover_zone: -1,
+        font_main,
+        font_small,
+    }));
+    if !SetWindowSubclass(bar, Some(picker_bar_proc), 2, state as usize).as_bool() {
+        if !font_main.is_invalid() {
+            let _ = DeleteObject(font_main.into());
+        }
+        if !font_small.is_invalid() {
+            let _ = DeleteObject(font_small.into());
+        }
+        drop(Box::from_raw(state));
+        let _ = DestroyWindow(bar);
+        return Err(windows::Win32::Foundation::E_FAIL.into());
+    }
+    round_popup_corners(bar, w, h, 12);
+    let _ = SetTimer(Some(bar), PICKER_BAR_TIMER, 80, None);
+    let _ = InvalidateRect(Some(bar), None, false);
+    Ok(bar)
+}
+
+struct ConsentCardState {
+    owner: HWND,
+    dpi: i32,
+    peer_name: String,
+    sas: String,
+    mon: MonitorRect,
+    duration: u64,
+    created: Instant,
+    hover_id: i32, // 0 none, 1..=3 duration pills, 10 decline, 11 accept
+    last_rem: u64,
+    font_title: HFONT,
+    font_peer: HFONT,
+    font_body: HFONT,
+    font_btn: HFONT,
+}
+
+impl ConsentCardState {
+    fn sc(&self, px: i32) -> i32 {
+        (px * self.dpi + 48) / 96
+    }
+
+    fn remaining(&self) -> u64 {
+        30u64.saturating_sub(self.created.elapsed().as_secs())
+    }
+
+    fn pill_rects(&self, w: i32) -> [RECT; 3] {
+        let top = self.sc(128);
+        let bottom = self.sc(156);
+        let x0 = self.sc(98);
+        let gap = self.sc(6);
+        let w0 = self.sc(74);
+        let w1 = self.sc(80);
+        let r0 = RECT {
+            left: x0,
+            top,
+            right: x0 + w0,
+            bottom,
+        };
+        let r1 = RECT {
+            left: r0.right + gap,
+            top,
+            right: r0.right + gap + w1,
+            bottom,
+        };
+        let r2 = RECT {
+            left: r1.right + gap,
+            top,
+            right: w - self.sc(20),
+            bottom,
+        };
+        [r0, r1, r2]
+    }
+
+    fn button_rects(&self, w: i32, h: i32) -> (RECT, RECT) {
+        let pad = self.sc(20);
+        let btn_h = self.sc(38);
+        let bottom = h - self.sc(16);
+        let top = bottom - btn_h;
+        let accept_w = self.sc(184);
+        let decline_w = self.sc(118);
+        let gap = self.sc(10);
+        let accept = RECT {
+            left: w - pad - accept_w,
+            top,
+            right: w - pad,
+            bottom,
+        };
+        let decline = RECT {
+            left: accept.left - gap - decline_w,
+            top,
+            right: accept.left - gap,
+            bottom,
+        };
+        (decline, accept)
+    }
+}
+
+unsafe extern "system" fn consent_card_proc(
+    card: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    let st = &mut *(data as *mut ConsentCardState);
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_SETCURSOR => {
+            if st.hover_id > 0 {
+                if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                    SetCursor(Some(cur));
+                    return LRESULT(1);
+                }
+            }
+        }
+        WM_KEYDOWN => {
+            if wp.0 == VK_ESCAPE.0 as usize {
+                let _ = PostMessageW(Some(st.owner), CONSENT_DECLINE, WPARAM(0), LPARAM(0));
+                return LRESULT(0);
+            }
+            if wp.0 == VK_RETURN.0 as usize {
+                let _ = PostMessageW(
+                    Some(st.owner),
+                    CONSENT_ACCEPT,
+                    WPARAM(st.duration as usize),
+                    LPARAM(0),
+                );
+                return LRESULT(0);
+            }
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(card, &mut ps);
+            if !hdc.is_invalid() {
+                let mut rc = RECT::default();
+                let _ = GetClientRect(card, &mut rc);
+                fill_color(hdc, &rc, rgb(11, 19, 32));
+                stroke_rect(hdc, &rc, rgb(32, 66, 68), 1);
+
+                // Top 3px Tether emerald accent glow strip
+                fill_color(
+                    hdc,
+                    &RECT {
+                        left: 1,
+                        top: 1,
+                        right: rc.right - 1,
+                        bottom: st.sc(4),
+                    },
+                    rgb(16, 185, 129),
+                );
+
+                // Header
+                let pad = st.sc(20);
+                let dot_sz = st.sc(9);
+                let dot_y = st.sc(22);
+                fill_color(
+                    hdc,
+                    &RECT {
+                        left: pad,
+                        top: dot_y,
+                        right: pad + dot_sz,
+                        bottom: dot_y + dot_sz,
+                    },
+                    rgb(16, 185, 129),
+                );
+                draw_str(
+                    hdc,
+                    st.font_title,
+                    rgb(244, 248, 252),
+                    &RECT {
+                        left: pad + dot_sz + st.sc(9),
+                        top: st.sc(12),
+                        right: rc.right - pad,
+                        bottom: st.sc(42),
+                    },
+                    "Tether · Yêu cầu điều khiển từ xa",
+                    false,
+                );
+
+                // Peer + SAS + Monitor info card
+                let info_rc = RECT {
+                    left: pad,
+                    top: st.sc(48),
+                    right: rc.right - pad,
+                    bottom: st.sc(116),
+                };
+                fill_color(hdc, &info_rc, rgb(17, 29, 46));
+                stroke_rect(hdc, &info_rc, rgb(34, 54, 79), 1);
+
+                let peer_line = format!("{}   ·   Mã bảo mật SAS {}", st.peer_name, st.sas);
+                draw_str(
+                    hdc,
+                    st.font_peer,
+                    rgb(96, 244, 209),
+                    &RECT {
+                        left: info_rc.left + st.sc(12),
+                        top: info_rc.top + st.sc(8),
+                        right: info_rc.right - st.sc(12),
+                        bottom: info_rc.top + st.sc(36),
+                    },
+                    &peer_line,
+                    false,
+                );
+                let mon_line = format!(
+                    "Màn hình #{} ({}×{})  ·  Ctrl + Alt + F9 để ngắt tức thì",
+                    st.mon.index + 1,
+                    st.mon.width,
+                    st.mon.height
+                );
+                draw_str(
+                    hdc,
+                    st.font_body,
+                    rgb(154, 173, 196),
+                    &RECT {
+                        left: info_rc.left + st.sc(12),
+                        top: info_rc.top + st.sc(36),
+                        right: info_rc.right - st.sc(12),
+                        bottom: info_rc.bottom - st.sc(6),
+                    },
+                    &mon_line,
+                    false,
+                );
+
+                // Duration selector row
+                draw_str(
+                    hdc,
+                    st.font_body,
+                    rgb(154, 173, 196),
+                    &RECT {
+                        left: pad,
+                        top: st.sc(128),
+                        right: st.sc(96),
+                        bottom: st.sc(156),
+                    },
+                    "Thời lượng:",
+                    false,
+                );
+                let pills = st.pill_rects(rc.right);
+                for (i, ((secs, label), prc)) in DURATIONS.iter().zip(pills.iter()).enumerate() {
+                    let sel = st.duration == *secs;
+                    let hov = st.hover_id == (i as i32 + 1);
+                    let bg = if sel {
+                        rgb(16, 68, 58)
+                    } else if hov {
+                        rgb(32, 48, 69)
+                    } else {
+                        rgb(20, 32, 48)
+                    };
+                    let bd = if sel {
+                        rgb(16, 185, 129)
+                    } else {
+                        rgb(48, 68, 94)
+                    };
+                    let fg = if sel {
+                        rgb(96, 244, 209)
+                    } else {
+                        rgb(203, 213, 225)
+                    };
+                    fill_color(hdc, prc, bg);
+                    stroke_rect(hdc, prc, bd, 1);
+                    draw_str(hdc, st.font_body, fg, prc, label, true);
+                }
+
+                // Bottom action buttons
+                let (dec_rc, acc_rc) = st.button_rects(rc.right, rc.bottom);
+                fill_color(
+                    hdc,
+                    &dec_rc,
+                    if st.hover_id == 10 {
+                        rgb(36, 53, 78)
+                    } else {
+                        rgb(23, 36, 54)
+                    },
+                );
+                stroke_rect(hdc, &dec_rc, rgb(52, 73, 102), 1);
+                draw_str(
+                    hdc,
+                    st.font_btn,
+                    rgb(226, 232, 240),
+                    &dec_rc,
+                    "Từ chối (Esc)",
+                    true,
+                );
+
+                fill_color(
+                    hdc,
+                    &acc_rc,
+                    if st.hover_id == 11 {
+                        rgb(52, 211, 153)
+                    } else {
+                        rgb(16, 185, 129)
+                    },
+                );
+                let accept_label = format!("✓  Cho phép ({}s)", st.remaining());
+                draw_str(
+                    hdc,
+                    st.font_btn,
+                    rgb(3, 22, 16),
+                    &acc_rc,
+                    &accept_label,
+                    true,
+                );
+
+                let _ = EndPaint(card, &ps);
+            }
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == CONSENT_TIMER => {
+            let rem = st.remaining();
+            if rem == 0 {
+                let _ = PostMessageW(Some(st.owner), CONSENT_DECLINE, WPARAM(1), LPARAM(0));
+                return LRESULT(0);
+            }
+            let mut dirty = rem != st.last_rem;
+            st.last_rem = rem;
+
+            let mut pt = POINT::default();
+            let mut wrc = RECT::default();
+            if GetCursorPos(&mut pt).is_ok() && GetWindowRect(card, &mut wrc).is_ok() {
+                let mut hit = 0;
+                if pt_in(&wrc, pt.x, pt.y) {
+                    let lx = pt.x - wrc.left;
+                    let ly = pt.y - wrc.top;
+                    let w = wrc.right - wrc.left;
+                    let h = wrc.bottom - wrc.top;
+                    let (dec_rc, acc_rc) = st.button_rects(w, h);
+                    if pt_in(&dec_rc, lx, ly) {
+                        hit = 10;
+                    } else if pt_in(&acc_rc, lx, ly) {
+                        hit = 11;
+                    } else {
+                        for (i, prc) in st.pill_rects(w).iter().enumerate() {
+                            if pt_in(prc, lx, ly) {
+                                hit = i as i32 + 1;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if hit != st.hover_id {
+                    st.hover_id = hit;
+                    dirty = true;
+                }
+            }
+            if dirty {
+                let _ = InvalidateRect(Some(card), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let lx = (lp.0 & 0xffff) as i16 as i32;
+            let ly = ((lp.0 >> 16) & 0xffff) as i16 as i32;
+            let mut rc = RECT::default();
+            let _ = GetClientRect(card, &mut rc);
+            let (dec_rc, acc_rc) = st.button_rects(rc.right, rc.bottom);
+            if pt_in(&dec_rc, lx, ly) {
+                let _ = PostMessageW(Some(st.owner), CONSENT_DECLINE, WPARAM(0), LPARAM(0));
+                return LRESULT(0);
+            }
+            if pt_in(&acc_rc, lx, ly) {
+                let _ = PostMessageW(
+                    Some(st.owner),
+                    CONSENT_ACCEPT,
+                    WPARAM(st.duration as usize),
+                    LPARAM(0),
+                );
+                return LRESULT(0);
+            }
+            for (i, prc) in st.pill_rects(rc.right).iter().enumerate() {
+                if pt_in(prc, lx, ly) {
+                    st.duration = DURATIONS[i].0;
+                    let _ = InvalidateRect(Some(card), None, false);
+                    break;
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_CLOSE => {
+            let _ = PostMessageW(Some(st.owner), CONSENT_DECLINE, WPARAM(0), LPARAM(0));
+            return LRESULT(0);
+        }
+        WM_NCDESTROY => {
+            let _ = KillTimer(Some(card), CONSENT_TIMER);
+            let _ = RemoveWindowSubclass(card, Some(consent_card_proc), id);
+            for f in [st.font_title, st.font_peer, st.font_body, st.font_btn] {
+                if !f.is_invalid() {
+                    let _ = DeleteObject(f.into());
+                }
+            }
+            drop(Box::from_raw(data as *mut ConsentCardState));
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefSubclassProc(card, msg, wp, lp)
+}
+
+unsafe fn create_consent_card(
+    owner: HWND,
+    peer_name: String,
+    sas: String,
+    mon: MonitorRect,
+    duration_secs: u64,
+    created: Instant,
+) -> Result<HWND> {
+    let dpi = GetDpiForWindow(owner).max(96) as i32;
+    let w = (460 * dpi + 48) / 96;
+    let h = (228 * dpi + 48) / 96;
+    let x = mon.left + (mon.width - w).max(0) / 2;
+    let y = mon.top + (mon.height - h).max(0) / 3;
+    let card = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_APPWINDOW,
+        w!("STATIC"),
+        w!("Tether · Điều khiển từ xa"),
+        WS_POPUP | WS_VISIBLE | WINDOW_STYLE(0x0100),
+        x,
+        y,
+        w,
+        h,
+        None,
+        None,
+        None,
+        None,
+    )?;
+    let norm_dur = match duration_secs {
+        0 | 300 | 1800 => duration_secs,
+        _ => 0,
+    };
+    let font_title = make_ui_font((15 * dpi + 48) / 96, 700);
+    let font_peer = make_ui_font((14 * dpi + 48) / 96, 600);
+    let font_body = make_ui_font((12 * dpi + 48) / 96, 500);
+    let font_btn = make_ui_font((13 * dpi + 48) / 96, 700);
+    let state = Box::into_raw(Box::new(ConsentCardState {
+        owner,
+        dpi,
+        peer_name,
+        sas,
+        mon,
+        duration: norm_dur,
+        created,
+        hover_id: 0,
+        last_rem: 30,
+        font_title,
+        font_peer,
+        font_body,
+        font_btn,
+    }));
+    if !SetWindowSubclass(card, Some(consent_card_proc), 3, state as usize).as_bool() {
+        for f in [font_title, font_peer, font_body, font_btn] {
+            if !f.is_invalid() {
+                let _ = DeleteObject(f.into());
+            }
+        }
+        drop(Box::from_raw(state));
+        let _ = DestroyWindow(card);
+        return Err(windows::Win32::Foundation::E_FAIL.into());
+    }
+    round_popup_corners(card, w, h, 16);
+    let _ = SetForegroundWindow(card);
+    let _ = SetTimer(Some(card), CONSENT_TIMER, 120, None);
+    let _ = InvalidateRect(Some(card), None, false);
+    Ok(card)
+}
+
 #[derive(serde::Deserialize)]
 #[serde(tag = "assist", rename_all = "lowercase", deny_unknown_fields)]
 pub(super) enum Command {
     Check,
+    PrepareShare,
     Ask {
         token: String,
         name: String,
@@ -328,6 +1212,8 @@ pub(super) enum Command {
 pub(super) struct Session {
     token: String,
     prompt: String,
+    peer_name: String,
+    sas: String,
     created: Instant,
     pulse: Instant,
     duration_secs: u64, // 0 = unlimited until revoked
@@ -449,6 +1335,12 @@ impl Desktop {
     pub(super) unsafe fn assist_command(&self, cmd: Command) {
         match cmd {
             Command::Check => self.report_support(),
+            Command::PrepareShare => {
+                self.pre_approve.set(false);
+                self.picker_state
+                    .set(PickerWatch::WaitingOpen(Instant::now()));
+                let _ = SetTimer(Some(self.icon.get().hWnd), WATCH_PICKER, 45, None);
+            }
             Command::End => self.revoke(),
             Command::Monitor { index } => {
                 self.selected_monitor.set(index);
@@ -525,16 +1417,25 @@ impl Desktop {
                 };
                 let duration_secs = self.assist_duration.get();
                 let cfg = unattended::load_config();
-                let auto_approve = want_unattended && cfg.enabled && !cfg.password_verifier.is_empty();
+                let auto_approve =
+                    want_unattended && cfg.enabled && !cfg.password_verifier.is_empty();
+                let pre_approved = self.pre_approve.get();
 
                 let now = Instant::now();
-                if auto_approve {
+                if auto_approve || pre_approved {
+                    let eff_dur = if auto_approve {
+                        cfg.duration_secs
+                    } else {
+                        duration_secs
+                    };
                     self.assist.replace(Some(Session {
                         token: token.clone(),
                         prompt: String::new(),
+                        peer_name: String::new(),
+                        sas: String::new(),
                         created: now,
                         pulse: now,
-                        duration_secs: cfg.duration_secs,
+                        duration_secs: eff_dur,
                         monitor: mon,
                         banner: None,
                     }));
@@ -549,7 +1450,7 @@ impl Desktop {
                     .collect();
                 let dur_text = duration_label(duration_secs);
                 let prompt = format!(
-                    "Cho «{name}» (SAS {sas}) điều khiển màn hình #{} ({}×{}) trong {dur_text}?\nCtrl + Alt + F9 để ngắt bất cứ lúc nào.",
+                    "Cho «{name}» (SAS {sas}) điều khiển màn hình #{} ({}×{}) trong {dur_text}?",
                     mon.index + 1,
                     mon.width,
                     mon.height
@@ -557,6 +1458,12 @@ impl Desktop {
                 self.assist.replace(Some(Session {
                     token,
                     prompt,
+                    peer_name: if name.is_empty() {
+                        "Thiết bị trong phòng".into()
+                    } else {
+                        name
+                    },
+                    sas,
                     created: now,
                     pulse: now,
                     duration_secs,
@@ -691,16 +1598,24 @@ impl Desktop {
     }
 
     pub(super) unsafe fn confirm_control(&self) {
-        let request = self
+        self.close_consent_card();
+        let details = self
             .assist
             .borrow()
             .as_ref()
             .filter(|s| s.banner.is_none() && !s.prompt.is_empty())
-            .map(|s| (s.token.clone(), s.prompt.clone()));
-        let Some((token, prompt)) = request else {
+            .map(|s| {
+                (
+                    s.peer_name.clone(),
+                    s.sas.clone(),
+                    s.monitor.clone(),
+                    s.duration_secs,
+                    s.created,
+                )
+            });
+        let Some((peer_name, sas, mon, duration_secs, created)) = details else {
             return;
         };
-        let hwnd = self.icon.get().hWnd;
         if !self.attending() {
             self.revoke();
             return;
@@ -708,27 +1623,34 @@ impl Desktop {
         if let Some(session) = self.assist.borrow_mut().as_mut() {
             session.prompt.clear();
         }
-        let owner = (IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()).then_some(hwnd);
-        let answer = MessageBoxW(
-            owner,
-            &HSTRING::from(prompt),
-            w!("Tether · Điều khiển từ xa"),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
-        );
-        // Room, display and request may all have changed during the dialog.
-        if !self
+        let hwnd = self.icon.get().hWnd;
+        match create_consent_card(hwnd, peer_name, sas, mon, duration_secs, created) {
+            Ok(card) => self.consent_card.set(Some(card)),
+            Err(_) => self.revoke(),
+        }
+    }
+
+    pub(super) unsafe fn finish_consent(&self, accepted: bool, duration_secs: u64, timed_out: bool) {
+        self.close_consent_card();
+        let token = self
             .assist
             .borrow()
             .as_ref()
-            .is_some_and(|s| s.token == token)
-        {
+            .filter(|s| s.banner.is_none())
+            .map(|s| s.token.clone());
+        let Some(token) = token else {
             return;
-        }
-        let reason = if !self.assist.borrow().as_ref().unwrap().valid(Instant::now()) {
+        };
+        let valid_now = self
+            .assist
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.valid(Instant::now()));
+        let reason = if timed_out || !valid_now {
             Some("timeout")
         } else if !self.attending() {
             Some("unavailable")
-        } else if answer != IDYES {
+        } else if !accepted {
             Some("declined")
         } else {
             None
@@ -738,7 +1660,158 @@ impl Desktop {
             self.reject_request(&token, reason);
             return;
         }
+        let norm_dur = match duration_secs {
+            0 | 300 | 1800 => duration_secs,
+            _ => self.assist_duration.get(),
+        };
+        self.assist_duration.set(norm_dur);
+        if let Some(s) = self.assist.borrow_mut().as_mut() {
+            s.duration_secs = norm_dur;
+        }
         self.activate_grant(&token);
+    }
+
+    unsafe fn close_consent_card(&self) {
+        if let Some(card) = self.consent_card.take() {
+            let _ = DestroyWindow(card);
+        }
+    }
+
+    unsafe fn close_picker_bar(&self) {
+        if let Some(bar) = self.picker_bar.take() {
+            let _ = DestroyWindow(bar);
+        }
+    }
+
+    pub(super) unsafe fn apply_picker_toggle(&self, enabled: bool, duration_secs: u64) {
+        let norm = match duration_secs {
+            0 | 300 | 1800 => duration_secs,
+            _ => 0,
+        };
+        self.pre_approve.set(enabled);
+        self.assist_duration.set(norm);
+    }
+
+    pub(super) unsafe fn sync_picker_bar(&self) {
+        let hwnd = self.icon.get().hWnd;
+        let picker_rc = self.find_webview_picker_rect();
+        if let Some(rc) = picker_rc {
+            self.picker_state.set(PickerWatch::Attached);
+            let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+            let bar_h = (50 * dpi + 48) / 96;
+            let gap = (6 * dpi + 48) / 96;
+            let w = (rc.right - rc.left).max(360);
+            let sh = GetSystemMetrics(SM_CYSCREEN);
+            let y = if rc.bottom + gap + bar_h <= sh - 8 {
+                rc.bottom + gap
+            } else {
+                (rc.top - gap - bar_h).max(4)
+            };
+            if let Some(bar) = self.picker_bar.get() {
+                if IsWindowVisible(bar).as_bool() {
+                    let _ = SetWindowPos(
+                        bar,
+                        Some(HWND_TOPMOST),
+                        rc.left,
+                        y,
+                        w,
+                        bar_h,
+                        SWP_NOACTIVATE,
+                    );
+                    round_popup_corners(bar, w, bar_h, 12);
+                    return;
+                }
+                self.close_picker_bar();
+            }
+            if let Ok(bar) = create_picker_bar(
+                hwnd,
+                rc.left,
+                y,
+                w,
+                bar_h,
+                dpi,
+                self.pre_approve.get(),
+                self.assist_duration.get(),
+            ) {
+                self.picker_bar.set(Some(bar));
+            }
+            return;
+        }
+
+        // Picker dialog is not currently visible
+        self.close_picker_bar();
+        match self.picker_state.get() {
+            PickerWatch::WaitingOpen(t) => {
+                if self.status.get().sharing || t.elapsed() > Duration::from_secs(15) {
+                    self.picker_state.set(PickerWatch::Idle);
+                    let _ = KillTimer(Some(hwnd), WATCH_PICKER);
+                }
+            }
+            PickerWatch::Attached => {
+                self.picker_state
+                    .set(PickerWatch::WaitingShareStart(Instant::now()));
+            }
+            PickerWatch::WaitingShareStart(t) => {
+                if self.status.get().sharing {
+                    self.picker_state.set(PickerWatch::Idle);
+                    let _ = KillTimer(Some(hwnd), WATCH_PICKER);
+                    self.report_support();
+                } else if t.elapsed() > Duration::from_millis(2000) {
+                    self.pre_approve.set(false);
+                    self.picker_state.set(PickerWatch::Idle);
+                    let _ = KillTimer(Some(hwnd), WATCH_PICKER);
+                }
+            }
+            PickerWatch::Idle => {
+                let _ = KillTimer(Some(hwnd), WATCH_PICKER);
+            }
+        }
+    }
+
+    unsafe fn find_webview_picker_rect(&self) -> Option<RECT> {
+        let ctrl = self.controller.borrow().as_ref().cloned()?;
+        let view = ctrl.CoreWebView2().ok()?;
+        let mut pid: u32 = 0;
+        if view.BrowserProcessId(&mut pid).is_err() || pid == 0 {
+            return None;
+        }
+        struct Search {
+            pid: u32,
+            found: Option<RECT>,
+        }
+        unsafe extern "system" fn visit(hwnd: HWND, lp: LPARAM) -> windows::core::BOOL {
+            if !IsWindowVisible(hwnd).as_bool() {
+                return true.into();
+            }
+            let s = &mut *(lp.0 as *mut Search);
+            let mut win_pid: u32 = 0;
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut win_pid));
+            if win_pid != s.pid {
+                return true.into();
+            }
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            if (ex & WS_EX_TOOLWINDOW.0) != 0 {
+                return true.into();
+            }
+            let mut rc = RECT::default();
+            if GetWindowRect(hwnd, &mut rc).is_err() {
+                return true.into();
+            }
+            let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
+            if (360..=1150).contains(&w) && (240..=880).contains(&h) {
+                let mut cls = [0u16; 64];
+                let len = GetClassNameW(hwnd, &mut cls) as usize;
+                if String::from_utf16_lossy(&cls[..len]).starts_with("Chrome_WidgetWin_") {
+                    s.found = Some(rc);
+                    return false.into();
+                }
+            }
+            true.into()
+        }
+        let mut search = Search { pid, found: None };
+        let _ = EnumWindows(Some(visit), LPARAM((&mut search as *mut Search) as isize));
+        search.found
     }
 
     pub(super) unsafe fn check_control(&self) {
@@ -748,6 +1821,7 @@ impl Desktop {
     }
 
     pub(super) unsafe fn revoke(&self) {
+        self.close_consent_card();
         let Some(session) = self.assist.take() else {
             return;
         };
@@ -1063,6 +2137,8 @@ mod tests {
         let mut session = Session {
             token: "session".into(),
             prompt: String::new(),
+            peer_name: String::new(),
+            sas: String::new(),
             created: now,
             pulse: now,
             duration_secs: 300,
@@ -1102,6 +2178,7 @@ mod tests {
             r#"{"assist":"input","action":"key","key":"c","ctrl":true,"token":"t"}"#
         )
         .is_ok());
+        assert!(serde_json::from_str::<Command>(r#"{"assist":"prepareshare"}"#).is_ok());
     }
 
     #[test]

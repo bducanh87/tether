@@ -388,6 +388,7 @@ export class Presentation {
         this.stage.classList.remove('tools-tucked');
         this.showControls();
       };
+      pullBtn.classList.remove('hidden');
     }
   }
 
@@ -822,12 +823,6 @@ export class Presentation {
       root.classList.toggle('stage-fit', fitting);
       stage.classList.toggle('expanded', full);
       stage.classList.toggle('stage-rotate', shouldRotate);
-      const vw = Math.round(window.visualViewport?.width || window.innerWidth || 0);
-      const vh = Math.round(window.visualViewport?.height || window.innerHeight || 0);
-      if (vw && vh && root.style?.setProperty) {
-        root.style.setProperty('--stage-vw', `${vw}px`);
-        root.style.setProperty('--stage-vh', `${vh}px`);
-      }
       el('remote-shortcuts')?.classList.toggle('hidden', !this.driving);
       button.dataset.i18nTitle = key;
       button.title = t(key);
@@ -945,8 +940,19 @@ export class Presentation {
       if (event.key === 'Escape' && fitting) this.exitFullscreen();
     });
     for (const event of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(event, sync);
+    const wakeControls = event => {
+      // While driving in fullscreen, don't pop the bottom bar over the Windows taskbar on every mouse click/drag;
+      // user can tap the subtle bottom ▲ pull pill (or touch the bottom 36px edge) anytime to bring it up.
+      if (this.driving && stage.classList.contains('expanded')) {
+        if (event.target?.closest?.('.meeting-tools, #remote-shortcuts, #stage-tools-pull')) {
+          this.showControls();
+        }
+        return;
+      }
+      this.showControls();
+    };
     for (const event of ['pointermove', 'pointerdown', 'touchstart', 'focusin', 'keydown']) {
-      stage.addEventListener(event, () => this.showControls(), { passive: true });
+      stage.addEventListener(event, wakeControls, { passive: true });
     }
     this.bridge?.addEventListener('message', ({ data }) => {
       if (data === 'exit-fullscreen') this.exitFullscreen();

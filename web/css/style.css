@@ -2526,7 +2526,8 @@ input:focus, select:focus, textarea:focus {
   stroke: currentColor;
   stroke-width: 2.2;
 }
-#screen-stage:not(.tools-tucked) .stage-tools-pull { display: none; }
+#screen-stage:not(.tools-tucked):not(.expanded.controls-idle) .stage-tools-pull { display: none; }
+#screen-stage.expanded.controls-idle .stage-tools-pull { display: grid; opacity: 0.55; }
 #screen-stage.tools-tucked .meeting-tools { display: none; }
 #screen-stage:not(.expanded) .tools-hide-btn { display: none; }
 .meeting-tools { z-index: 20; }
@@ -2572,21 +2573,14 @@ input:focus, select:focus, textarea:focus {
   border-radius: 6px;
 }
 #screen-stage:not(.expanded) #screen-video { cursor: zoom-in; }
-html.stage-fit, html.stage-fit body {
-  overflow: hidden;
-  overscroll-behavior: none;
-  touch-action: none;
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
+html.stage-fit, html.stage-fit body { overflow: hidden; overscroll-behavior: none; }
 html.stage-fit .page { z-index: 90; }
 html.stage-fit #screen-panel {
   position: fixed;
   inset: 0;
-  width: var(--stage-vw, 100%);
-  height: var(--stage-vh, 100%);
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
   max-width: none;
   margin: 0;
   padding: 0;
@@ -2598,6 +2592,8 @@ html.stage-fit #screen-panel {
   -webkit-backdrop-filter: none;
   background: black;
   overflow: hidden;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 html.stage-fit #screen-panel > :not(#screen-stage) { display: none; }
 html.stage-fit #screen-stage { width: 100%; height: 100%; touch-action: none; overscroll-behavior: none; }
@@ -2608,11 +2604,13 @@ html.stage-fit #screen-stage { width: 100%; height: 100%; touch-action: none; ov
   user-select: none;
 }
 html.stage-fit #screen-stage.stage-rotate {
-  position: absolute;
+  position: fixed;
   top: 50%;
   left: 50%;
-  width: var(--stage-vh, 100vh);
-  height: var(--stage-vw, 100vw);
+  width: 100vh;
+  width: 100dvh;
+  height: 100vw;
+  height: 100dvw;
   transform: translate(-50%, -50%) rotate(90deg);
   transform-origin: center center;
 }
@@ -2690,6 +2688,9 @@ html.stage-fit #screen-stage.stage-rotate {
 #meeting-record[aria-pressed=false] svg:last-child, #meeting-record[aria-pressed=true] svg:first-child { display: none; }
 #screen-stage.controls-idle .meeting-tools:not(:has(:focus-visible, .active-danger, .pending)) { opacity: 0; }
 #screen-stage.controls-idle .meeting-tools:not(:has(:focus-visible, .active-danger, .pending)) > * { pointer-events: none; }
+#screen-stage.expanded.controls-idle .meeting-tools:not(:has(:focus-visible, .pending)) { opacity: 0; }
+#screen-stage.expanded.controls-idle .meeting-tools:not(:has(:focus-visible, .pending)) > * { pointer-events: none; }
+#screen-stage.controls-idle #remote-shortcuts:not(.open):not(.dragging) { opacity: 0.42; }
 #screen-stage.expanded #meeting-pointers.driving { box-shadow: inset 0 0 0 1.5px rgba(255, 120, 84, 0.85); }
 #meeting-pointers { position: absolute; pointer-events: none; overflow: hidden; touch-action: none; outline: none; }
 #meeting-pointers.interactive { pointer-events: auto; cursor: crosshair; }

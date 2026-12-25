@@ -9,12 +9,19 @@ mod signaling;
 mod tray;
 
 use axum::{
-    extract::{ConnectInfo, Path, Query, Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    extract::{ConnectInfo, Path, Request, State},
+    http::{header, HeaderMap, HeaderValue},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
-    routing::{get, options},
+    response::Response,
+    routing::get,
     Router,
+};
+#[cfg(windows)]
+use axum::{
+    extract::Query,
+    http::StatusCode,
+    response::IntoResponse,
+    routing::options,
 };
 use config::Config;
 use signaling::AppState;

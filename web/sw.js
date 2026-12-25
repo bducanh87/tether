@@ -1,5 +1,5 @@
 // Tether Lightweight PWA Service Worker (Safari-friendly, never caches /r/* room URLs)
-const CACHE_NAME = 'tether-shell-v17';
+const CACHE_NAME = 'tether-shell-v18';
 const STATIC_PREFIXES = ['/css/', '/js/', '/assets/'];
 const NETWORK_TIMEOUT_MS = 4000;
 

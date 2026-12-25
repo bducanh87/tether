@@ -247,7 +247,7 @@ test('manual portrait fullscreen stays active across visualViewport resizes whil
     hidden: false,
     fullscreenEnabled: false,
     documentElement: { classList: rootClasses },
-    getElementById: id => (id === 'stage-fullscreen' ? button : null),
+    getElementById: id => (id === 'stage-fullscreen' ? button : id === 'screen-stage' ? stage : null),
     addEventListener: () => {},
     querySelector: () => null,
   };
@@ -277,6 +277,15 @@ test('manual portrait fullscreen stays active across visualViewport resizes whil
   assert.deepEqual(position(rotBox, 0, rotBox.top + rotBox.height, true), { x: 1, y: 1 });
   assert.deepEqual(position(rotBox, 195, 422, true), { x: 0.5, y: 0.5 });
 
+  // A rotated, zoomed desktop extends beyond both sides of the viewport.
+  stage.getBoundingClientRect = () => ({ right: 390, top: 0 });
+  p.layer = { style: {} };
+  video.videoWidth = 1920;
+  video.videoHeight = 1080;
+  video.getBoundingClientRect = () => ({ left: -75, top: -58, width: 540, height: 960 });
+  p.layout();
+  assert.deepEqual(p.layer.style, { left: '-58px', top: '-75px', width: '960px', height: '540px' });
+
   // 2. Exit manual fullscreen, then rotate portrait -> landscape -> auto-enters (no CSS rotate), rotate back -> auto-exits
   button.onclick();
   assert.equal(stageClasses.contains('expanded'), false);
@@ -287,5 +296,19 @@ test('manual portrait fullscreen stays active across visualViewport resizes whil
   assert.equal(stageClasses.contains('stage-rotate'), false);
   isLand = false;
   for (const fn of orientListeners) fn();
+  assert.equal(stageClasses.contains('expanded'), false);
+
+  // Remote approval in portrait must fill the viewport even without a gesture.
+  p.driving = { link: {} };
+  p.expandControl();
+  assert.equal(stageClasses.contains('stage-rotate'), true);
+  for (const landscape of [true, false, true]) {
+    isLand = landscape;
+    for (const fn of vvListeners) fn();
+    assert.equal(stageClasses.contains('expanded'), true);
+    assert.equal(stageClasses.contains('stage-rotate'), !landscape);
+  }
+  button.onclick();
+  for (const fn of vvListeners) fn();
   assert.equal(stageClasses.contains('expanded'), false);
 });

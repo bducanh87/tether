@@ -807,17 +807,17 @@ export class Presentation {
     let pending = false;
     let visible = false;
     let cancelled = false;
-    let manualFull = false;
+    let keepOnPortrait = false;
     let wasLandscape = isLandscapeNow();
     let historyGuarded = false;
     const sync = () => {
       const full = current() === stage || fitting;
       if (!full) {
-        manualFull = false;
+        keepOnPortrait = false;
         stage.classList.remove('tools-tucked');
       }
       const isTouch = touch();
-      const shouldRotate = !!(fitting && manualFull && isTouch && !isLandscapeNow());
+      const shouldRotate = !!(fitting && keepOnPortrait && isTouch && !isLandscapeNow());
       const key = full ? 'screen.exit_fullscreen' : 'screen.fullscreen';
       root.classList.toggle('stage-fit', fitting);
       stage.classList.toggle('expanded', full);
@@ -837,7 +837,7 @@ export class Presentation {
     };
     this.exitFullscreen = () => {
       cancelled = true;
-      manualFull = false;
+      keepOnPortrait = false;
       try { screen.orientation?.unlock?.(); } catch {}
       if (fitting) {
         fitting = false;
@@ -852,10 +852,10 @@ export class Presentation {
       const exit = document.exitFullscreen || document.webkitExitFullscreen;
       exit?.call(document)?.catch(() => {});
     };
-    const enter = async automatic => {
+    const enter = async (automatic, keepExpanded = !automatic) => {
       if (pending || current() || fitting || !this.active || document.pictureInPictureElement) return;
       cancelled = false;
-      manualFull = !automatic;
+      keepOnPortrait = keepExpanded;
       pending = true;
       try {
         const request = stage.requestFullscreen || stage.webkitRequestFullscreen;
@@ -905,22 +905,31 @@ export class Presentation {
       const nowLandscape = isLandscapeNow();
       if (stage.classList.contains('expanded')) {
         sync();
-        setTimeout(() => { if (stage.classList.contains('expanded')) sync(); }, 180);
+        clearTimeout(this.fitTimer);
+        this.fitTimer = setTimeout(() => { if (stage.classList.contains('expanded')) sync(); }, 180);
       }
       if (nowLandscape === wasLandscape) return;
       wasLandscape = nowLandscape;
       if (!touch() || !this.active) return;
       if (!nowLandscape) {
-        if (!manualFull) this.exitFullscreen();
+        if (!keepOnPortrait) this.exitFullscreen();
         return;
       }
       if (document.hidden || document.querySelector('.modal-backdrop:not(.hidden)') ||
           document.activeElement?.matches('input:not([type=range]), textarea, [contenteditable=true]')) return;
-      enter(true);
+      enter(true, !!this.driving);
       this.resumeVideo();
     };
     this.expandControl = () => {
-      if (touch() && isLandscapeNow()) enter(true);
+      if (touch()) {
+        // Approval arrives asynchronously, outside the gesture required by native fullscreen.
+        if (fitting) {
+          keepOnPortrait = true;
+          sync();
+        } else {
+          enter(true, true);
+        }
+      }
       this.resumeVideo(true);
     };
     if (landscape.addEventListener) landscape.addEventListener('change', rotate);
@@ -930,9 +939,8 @@ export class Presentation {
       clearTimeout(this.rotateTimer);
       this.rotateTimer = setTimeout(rotate, 180);
     });
-    window.visualViewport?.addEventListener('resize', () => {
-      if (stage.classList.contains('expanded')) sync();
-    });
+    window.addEventListener('resize', rotate);
+    window.visualViewport?.addEventListener('resize', rotate);
     window.addEventListener('keydown', event => {
       if (event.key === 'Escape' && fitting) this.exitFullscreen();
     });
@@ -1123,7 +1131,7 @@ export class Presentation {
     if (rotated) {
       Object.assign(this.layer.style, {
         left: (this.box.top - stage.top) + 'px',
-        top: (stage.right - this.box.right) + 'px',
+        top: (stage.right - (this.box.left + this.box.width)) + 'px',
         width: this.box.height + 'px',
         height: this.box.width + 'px',
       });

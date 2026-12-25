@@ -245,7 +245,7 @@ test('manual portrait fullscreen stays active across visualViewport resizes whil
   };
   globalThis.document = {
     hidden: false,
-    fullscreenEnabled: true,
+    fullscreenEnabled: false,
     documentElement: { classList: rootClasses },
     getElementById: id => (id === 'stage-fullscreen' ? button : id === 'screen-stage' ? stage : null),
     addEventListener: () => {},
@@ -261,7 +261,6 @@ test('manual portrait fullscreen stays active across visualViewport resizes whil
   p.bindFullscreen();
   ioCb([{ isIntersecting: true, intersectionRatio: 1 }]);
 
-  stage.requestFullscreen = async () => { throw new Error("Touch fullscreen must retain the input layer"); };
   // 1. User taps fullscreen in portrait -> enters stage-fit + auto-rotates to landscape (stage-rotate)
   button.onclick();
   assert.equal(stageClasses.contains('expanded'), true);

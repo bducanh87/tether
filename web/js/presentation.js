@@ -1483,10 +1483,8 @@ export class Presentation {
       keepOnPortrait = keepExpanded;
       pending = true;
       try {
-        // Keep touch fullscreen on the same interactive stage used by rotation.
-        // Native video presentation cannot contain the remote input layer.
         const request = stage.requestFullscreen || stage.webkitRequestFullscreen;
-        if (!automatic && !touch() && request && document.fullscreenEnabled !== false) {
+        if (!automatic && request && document.fullscreenEnabled !== false) {
           try {
             await request.call(stage);
             if (touch()) {

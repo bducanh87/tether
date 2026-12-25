@@ -3,19 +3,19 @@
 // Post-Quantum Hybrid X-Wing (ML-KEM-768 + X25519) E2EE, Automatic Host Failover,
 // AirDrop LAN Radar, Recursive Folder Drop, Ctrl+V Paste, Live Preview, Screen Share & ZIP Builder.
 
-import { TetherClient } from './room.js?v=1.5.2';
-import { ScreenMonitor } from './screen.js?v=1.5.2';
-import { Meeting } from './meeting.js?v=1.5.2';
-import { deriveRoomPasswordVerifier, randomId } from './crypto.js?v=1.5.2';
+import { TetherClient } from './room.js?v=1.5.1';
+import { ScreenMonitor } from './screen.js?v=1.5.1';
+import { Meeting } from './meeting.js?v=1.5.1';
+import { deriveRoomPasswordVerifier, randomId } from './crypto.js?v=1.5.1';
 import {
   t,
   applyI18nToDom,
   applyThemeToDom,
   toggleLang,
   toggleTheme,
-} from './i18n.js?v=1.5.2';
-import { renderQrSvg } from './qr.js?v=1.5.2';
-import { buildZipBlob } from './zip.js?v=1.5.2';
+} from './i18n.js?v=1.5.1';
+import { renderQrSvg } from './qr.js?v=1.5.1';
+import { buildZipBlob } from './zip.js?v=1.5.1';
 import {
   triggerBlobDownload,
   pickSaveFileHandle,
@@ -28,14 +28,14 @@ import {
   ensureDirectoryWritePermission,
   createUniqueFileInDirectory,
   writeBlobToFileHandle,
-} from './sink.js?v=1.5.2';
+} from './sink.js?v=1.5.1';
 import {
   escapeHtml,
   highlightCodeHtml,
   detectLanguageFromFilename,
   detectLanguageFromContent,
   looksLikeCode,
-} from './highlight.js?v=1.5.2';
+} from './highlight.js?v=1.5.1';
 
 const client = new TetherClient();
 const monitor = new ScreenMonitor(client, renderMetrics);

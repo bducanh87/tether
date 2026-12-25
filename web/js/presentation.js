@@ -401,6 +401,8 @@ export class Presentation {
 
   syncTouchpadUi() {
     el('tv-touchpad')?.classList.toggle('active-mode', !!this.touchpadMode);
+    const lbl = el('tv-touchpad-lbl');
+    if (lbl) lbl.textContent = this.touchpadMode ? 'Touchpad' : 'Chạm';
     this.layer?.classList?.toggle('touchpad-on', !!this.touchpadMode);
   }
 
@@ -898,18 +900,18 @@ export class Presentation {
       if (!full) manualFull = false;
       const isTouch = touch();
       const shouldRotate = !!(fitting && manualFull && isTouch && !isLandscapeNow());
-      const panel = el('screen-panel');
-      const vw = panel?.clientWidth || window.visualViewport?.width || window.innerWidth || 0;
-      const vh = panel?.clientHeight || window.visualViewport?.height || window.innerHeight || 0;
-      if (vw && vh && root.style?.setProperty) {
-        root.style.setProperty('--stage-vw', `${Math.round(vw)}px`);
-        root.style.setProperty('--stage-vh', `${Math.round(vh)}px`);
-      }
       const key = full ? 'screen.exit_fullscreen' : 'screen.fullscreen';
+      // Apply stage-fit FIRST so #screen-panel expands to full viewport before measuring dimensions!
+      root.classList.toggle('stage-fit', fitting);
       stage.classList.toggle('expanded', full);
       stage.classList.toggle('tv-mode', !!(full && (isTouch || this.driving)));
       stage.classList.toggle('stage-rotate', shouldRotate);
-      root.classList.toggle('stage-fit', fitting);
+      const vw = Math.round(window.visualViewport?.width || window.innerWidth || 0);
+      const vh = Math.round(window.visualViewport?.height || window.innerHeight || 0);
+      if (vw && vh && root.style?.setProperty) {
+        root.style.setProperty('--stage-vw', `${vw}px`);
+        root.style.setProperty('--stage-vh', `${vh}px`);
+      }
       el('remote-shortcuts')?.classList.toggle('hidden', !(this.driving || (full && isTouch)));
       button.dataset.i18nTitle = key;
       button.title = t(key);
@@ -1198,6 +1200,8 @@ export class Presentation {
       tvAssist.classList.toggle('hidden', !(this.grant || this.driving || this.requested || remote));
       tvAssist.classList.toggle('active-danger', !!(this.grant || this.driving));
       tvAssist.classList.toggle('pending', !!this.requested);
+      const lbl = el('tv-assist-lbl');
+      if (lbl) lbl.textContent = this.grant || this.driving ? 'Ngắt' : this.requested ? 'Đang chờ' : 'Điều khiển';
     }
     this.layer.classList.toggle('interactive', !!(this.pointing || this.driving));
     if (this.layer.classList.contains('driving') !== !!this.driving) {
@@ -1213,16 +1217,16 @@ export class Presentation {
       ? picture(rect, this.video.videoHeight, this.video.videoWidth)
       : picture(rect, this.video.videoWidth, this.video.videoHeight);
     if (!this.box) return;
+    const stage = el('screen-stage').getBoundingClientRect();
     if (rotated) {
-      const local = picture({ left: 0, top: 0, width: this.stage.clientWidth, height: this.stage.clientHeight },
-        this.video.videoWidth, this.video.videoHeight);
-      if (local) {
-        Object.assign(this.layer.style, { left: local.left + 'px', top: local.top + 'px',
-          width: local.width + 'px', height: local.height + 'px' });
-      }
+      Object.assign(this.layer.style, {
+        left: (this.box.top - stage.top) + 'px',
+        top: (stage.right - this.box.right) + 'px',
+        width: this.box.height + 'px',
+        height: this.box.width + 'px',
+      });
       return;
     }
-    const stage = el('screen-stage').getBoundingClientRect();
     const { left, top, width, height } = this.box;
     Object.assign(this.layer.style, { left: left - stage.left + 'px', top: top - stage.top + 'px',
       width: width + 'px', height: height + 'px' });

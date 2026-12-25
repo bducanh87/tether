@@ -2442,14 +2442,14 @@ input:focus, select:focus, textarea:focus {
   z-index: 25;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px;
-  border-radius: 22px;
-  background: rgba(8, 16, 28, 0.84);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(96, 244, 209, 0.3);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+  gap: 6px;
+  padding: 5px;
+  border-radius: 18px;
+  background: rgba(8, 16, 28, 0.88);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(96, 244, 209, 0.32);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
   touch-action: none;
   cursor: grab;
   transition: opacity .2s ease;
@@ -2460,7 +2460,7 @@ input:focus, select:focus, textarea:focus {
 #remote-shortcuts .remote-shortcuts-tray {
   display: none;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   padding: 2px;
 }
 #remote-shortcuts.open .remote-shortcuts-tray {
@@ -2470,48 +2470,84 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
-  max-width: min(78vw, 330px);
-}
-#remote-shortcuts button.active-mode {
-  background: rgba(67, 230, 194, 0.25);
-  border-color: #43e6c2;
-  color: #60f4d1;
+  gap: 5px;
+  max-width: min(76vw, 440px);
 }
 #screen-stage:not(.expanded) #remote-shortcuts .tv-row-actions { display: none; }
 #screen-stage:not(.tv-driving) #remote-shortcuts .tv-row-keys { display: none; }
 #remote-shortcuts button {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
+  flex: 0 0 auto;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.07);
   color: #eaf7f4;
-  font: 700 12px/1 var(--font);
+  font: 600 10px/1 var(--font);
   padding: 0;
-  border-radius: 999px;
+  border-radius: 10px;
   cursor: pointer;
   touch-action: manipulation;
 }
+#remote-shortcuts .tv-tile {
+  min-width: 46px;
+  height: 42px;
+  padding: 4px 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+#remote-shortcuts .tv-tile span {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  color: #d6ebe6;
+}
+#remote-shortcuts .tv-zoom-group {
+  display: flex;
+  align-items: center;
+  height: 42px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+#remote-shortcuts .tv-mini {
+  width: 26px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
+  font-weight: 700;
+}
 #remote-shortcuts button.tv-badge {
-  width: auto;
-  padding-inline: 8px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  padding-inline: 5px;
   font-size: 11px;
+  font-weight: 700;
+  color: #60f4d1;
+}
+#remote-shortcuts button.active-mode {
+  background: rgba(67, 230, 194, 0.22);
+  border-color: #43e6c2;
   color: #60f4d1;
 }
 #remote-shortcuts button.active-danger {
-  background: rgba(255, 83, 95, 0.25);
+  background: rgba(255, 83, 95, 0.24);
   border-color: #ff6874;
   color: #ff6874;
 }
+#remote-shortcuts button.active-danger span { color: #ff8a93; }
 #remote-shortcuts button.pending {
   border-color: #ffdc94;
   color: #ffdc94;
 }
 #remote-shortcuts button svg {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
@@ -2519,10 +2555,14 @@ input:focus, select:focus, textarea:focus {
   stroke-linejoin: round;
 }
 #remote-shortcuts .shortcuts-toggle {
-  width: 34px;
-  height: 34px;
-  background: rgba(67, 230, 194, 0.16);
-  border-color: rgba(96, 244, 209, 0.42);
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(67, 230, 194, 0.18);
+  border-color: rgba(96, 244, 209, 0.45);
   color: #60f4d1;
 }
 #remote-shortcuts.open .shortcuts-toggle {
@@ -2688,13 +2728,14 @@ html.stage-fit #screen-stage.stage-rotate {
 #screen-stage.controls-idle #remote-shortcuts:not(.open):not(.dragging) { opacity: 0.38; }
 .tv-local-cursor {
   position: absolute;
-  width: 16px;
-  height: 20px;
+  width: 12px;
+  height: 15px;
   pointer-events: none;
   z-index: 12;
   background: #60f4d1;
+  opacity: 0.78;
   clip-path: polygon(0 0, 100% 62%, 52% 66%, 22% 100%);
-  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85));
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
   will-change: left, top;
   display: none;
 }

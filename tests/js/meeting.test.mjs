@@ -312,3 +312,98 @@ test('manual portrait fullscreen stays active across visualViewport resizes whil
   for (const fn of vvListeners) fn();
   assert.equal(stageClasses.contains('expanded'), false);
 });
+
+test('relative trackpad mode never jumps cursor on touchstart, forwards rel deltas, and auto-pans when zoomed', context => {
+  const oldDoc = globalThis.document;
+  const oldRaf = globalThis.requestAnimationFrame;
+  const oldCaf = globalThis.cancelAnimationFrame;
+  globalThis.document = { hidden: false, getElementById: () => null };
+  globalThis.requestAnimationFrame = fn => { fn(); return 1; };
+  globalThis.cancelAnimationFrame = () => {};
+  context.after(() => {
+    if (oldDoc === undefined) delete globalThis.document; else globalThis.document = oldDoc;
+    if (oldRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = oldRaf;
+    if (oldCaf === undefined) delete globalThis.cancelAnimationFrame; else globalThis.cancelAnimationFrame = oldCaf;
+  });
+
+  const sent = [];
+  const stream = {};
+  const video = { srcObject: stream, readyState: 4, paused: false, videoWidth: 1920, videoHeight: 1080, style: { setProperty() {} }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 450 }) };
+  const stageListeners = {};
+  const stage = {
+    clientWidth: 800,
+    clientHeight: 450,
+    classList: { contains: c => c === 'expanded', add() {}, remove() {}, toggle() {} },
+    addEventListener: (ev, fn) => { stageListeners[ev] = fn; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 450, width: 800, height: 450 }),
+  };
+  const link = { ctx: { controlDc: { bufferedAmount: 0 } }, send: (_op, payload) => sent.push(payload) };
+  const p = Object.assign(Object.create(Presentation.prototype), {
+    video,
+    stage,
+    layer: { focus() {}, style: {} },
+    fillButton: { setAttribute() {}, dataset: {} },
+    active: { stream },
+    driving: { link, token: 'tok32___________________________', hostVersion: 150 },
+    touchpadMode: true,
+    kbOpen: false,
+    cursorX: 0.5,
+    cursorY: 0.5,
+    userZoom: 2.0,
+    panX: 0,
+    panY: 0,
+    _canPan: true,
+    mods: { meta: 0, shift: 1, ctrl: 2, alt: 0 },
+  });
+  p.bindPointerAndTouch();
+
+  // 1. Touching down at an arbitrary screen corner MUST NOT move or jump the cursor
+  const mkTouchEvent = (x, y) => ({
+    target: { closest: () => null },
+    touches: [{ clientX: x, clientY: y }],
+    preventDefault() {},
+  });
+  stageListeners.touchstart(mkTouchEvent(40, 30));
+  assert.equal(sent.length, 0);
+  assert.equal(p.cursorX, 0.5);
+  assert.equal(p.cursorY, 0.5);
+
+  // 2. Lifting finger without moving sends in-place relclick (zero cursor jump)
+  stageListeners.touchend({ touches: [] });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, 'relclick');
+  assert.equal(sent[0].x, undefined);
+
+  // 3. Sliding finger moves relatively from current position and auto-pans zoomed viewport near edge
+  stageListeners.touchstart(mkTouchEvent(100, 100));
+  stageListeners.touchmove(mkTouchEvent(380, 160));
+  stageListeners.touchend({ touches: [] });
+  const relMsgs = sent.filter(m => m.action === 'rel');
+  assert.equal(relMsgs.length, 1);
+  assert.ok(relMsgs[0].x > 0 && relMsgs[0].y > 0);
+  assert.ok(p.cursorX > 0.8);
+  assert.ok(p.panX < 0, 'zoomed camera pans left to keep right-moving cursor inside viewport');
+
+  // 4. Sticky (1) vs Locked (2) modifiers on Extended Keys
+  p.sendKeyWithMods('a');
+  const keyMsg = sent.at(-1);
+  assert.equal(keyMsg.action, 'key');
+  assert.equal(keyMsg.shift, true);
+  assert.equal(keyMsg.ctrl, true);
+  assert.equal(p.mods.shift, 0, 'one-shot sticky modifier resets after key');
+  assert.equal(p.mods.ctrl, 2, 'double-tap locked modifier stays active');
+
+  // 5. Host v150 forwards native rel/relclick while older host falls back to move/click
+  const { p: hostP, posted, link: hostLink } = host();
+  hostP.grant.active = true;
+  hostP.v130Host = true;
+  hostP.hostVersion = 150;
+  hostP.receive(hostLink, { op: 'input', token: 'session', action: 'rel', x: 0.1, y: -0.05 });
+  assert.equal(posted.at(-1).action, 'rel');
+  hostP.hostVersion = 130;
+  hostP.cursorX = 0.5;
+  hostP.cursorY = 0.5;
+  hostP.receive(hostLink, { op: 'input', token: 'session', action: 'rel', x: 0.1, y: -0.05 });
+  assert.equal(posted.at(-1).action, 'move');
+  assert.ok(Math.abs(posted.at(-1).x - 0.6) < 1e-6);
+});

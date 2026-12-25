@@ -1218,6 +1218,8 @@ pub(super) struct Session {
     pulse: Instant,
     duration_secs: u64, // 0 = unlimited until revoked
     monitor: MonitorRect,
+    rem_x: f64,
+    rem_y: f64,
     banner: Option<HWND>,
 }
 
@@ -1281,6 +1283,7 @@ impl Desktop {
 
         self.notify_json(serde_json::json!({
             "type": "assist-support",
+            "version": 150,
             "ready": ready,
             "monitors": monitors,
             "selectedMonitor": self.selected_monitor.get(),
@@ -1437,6 +1440,8 @@ impl Desktop {
                         pulse: now,
                         duration_secs: eff_dur,
                         monitor: mon,
+                        rem_x: 0.0,
+                        rem_y: 0.0,
                         banner: None,
                     }));
                     self.activate_grant(&token);
@@ -1468,6 +1473,8 @@ impl Desktop {
                     pulse: now,
                     duration_secs,
                     monitor: mon,
+                    rem_x: 0.0,
+                    rem_y: 0.0,
                     banner: None,
                 }));
                 // WebView2 callbacks must return before entering a modal message loop.
@@ -1515,37 +1522,69 @@ impl Desktop {
                     return;
                 }
                 let vdesk = virtual_desktop_rect();
-                let Some(raw_events) = build_raw_inputs(
-                    &action,
-                    x,
-                    y,
-                    button,
-                    down,
-                    dx,
-                    dy,
-                    key.as_deref(),
-                    Modifiers {
-                        ctrl,
-                        alt,
-                        shift,
-                        meta,
-                    },
-                    &mon,
-                    vdesk,
-                ) else {
+                let mut cursor_echo: Option<(f64, f64)> = None;
+                let raw_opt = if matches!(
+                    action.as_str(),
+                    "rel" | "relclick" | "relright" | "reldown" | "relup"
+                ) {
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let mut guard = self.assist.borrow_mut();
+                    let Some(s) = guard.as_mut().filter(|s| s.accepts(&token, Instant::now()))
+                    else {
+                        return;
+                    };
+                    let res = build_relative_mouse(
+                        &action,
+                        x,
+                        y,
+                        button,
+                        pt.x,
+                        pt.y,
+                        &mut s.rem_x,
+                        &mut s.rem_y,
+                        &mon,
+                        vdesk,
+                    );
+                    if let Some((_, nx, ny)) = &res {
+                        cursor_echo = Some((*nx, *ny));
+                    }
+                    res.map(|(ev, _, _)| ev)
+                } else {
+                    build_raw_inputs(
+                        &action,
+                        x,
+                        y,
+                        button,
+                        down,
+                        dx,
+                        dy,
+                        key.as_deref(),
+                        Modifiers {
+                            ctrl,
+                            alt,
+                            shift,
+                            meta,
+                        },
+                        &mon,
+                        vdesk,
+                    )
+                };
+                let Some(raw_events) = raw_opt else {
                     return;
                 };
-                // Prefer elevated LocalSystem helper service when running (enables UAC/Admin/Lock Screen)
-                if crate::service::try_send_inputs(&raw_events).is_ok() {
-                    return;
+                let sent_via_svc = crate::service::try_send_inputs(&raw_events).is_ok();
+                if !sent_via_svc {
+                    let win_events: Vec<INPUT> =
+                        raw_events.iter().map(RawInputEvent::to_win32).collect();
+                    let _ = SendInput(&win_events, std::mem::size_of::<INPUT>() as i32);
                 }
-                // Fallback to user-mode SendInput
-                let win_events: Vec<INPUT> =
-                    raw_events.iter().map(RawInputEvent::to_win32).collect();
-                if SendInput(&win_events, std::mem::size_of::<INPUT>() as i32)
-                    != win_events.len() as u32
-                {
-                    // Do not revoke on UIPI rejection (e.g. hovering over an elevated window without service)
+                if let Some((cx, cy)) = cursor_echo {
+                    self.notify_json(serde_json::json!({
+                        "type": "assist-cursor",
+                        "x": cx,
+                        "y": cy,
+                    }));
                 }
             }
         }
@@ -1894,6 +1933,113 @@ fn raw_mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: u32) -> RawInputE
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_relative_mouse(
+    action: &str,
+    rx: Option<f64>,
+    ry: Option<f64>,
+    button: Option<u8>,
+    cur_x: i32,
+    cur_y: i32,
+    rem_x: &mut f64,
+    rem_y: &mut f64,
+    mon: &MonitorRect,
+    vdesk: VirtualDesktop,
+) -> Option<(Vec<RawInputEvent>, f64, f64)> {
+    let max_x = mon.left + mon.width.saturating_sub(1);
+    let max_y = mon.top + mon.height.saturating_sub(1);
+    let base_x = cur_x.clamp(mon.left, max_x);
+    let base_y = cur_y.clamp(mon.top, max_y);
+    let span_x = mon.width.saturating_sub(1).max(1) as f64;
+    let span_y = mon.height.saturating_sub(1).max(1) as f64;
+
+    let mut events = Vec::with_capacity(4);
+    if action == "rel" {
+        let dx_norm = rx?;
+        let dy_norm = ry?;
+        if !dx_norm.is_finite()
+            || !dy_norm.is_finite()
+            || !(-2.0..=2.0).contains(&dx_norm)
+            || !(-2.0..=2.0).contains(&dy_norm)
+        {
+            return None;
+        }
+        let fx = dx_norm * span_x + *rem_x;
+        let fy = dy_norm * span_y + *rem_y;
+        let ix = fx.trunc();
+        let iy = fy.trunc();
+        *rem_x = fx - ix;
+        *rem_y = fy - iy;
+        let nx = (base_x as f64 + ix).clamp(mon.left as f64, max_x as f64);
+        let ny = (base_y as f64 + iy).clamp(mon.top as f64, max_y as f64);
+        let vx = ((nx - vdesk.left as f64) * 65535.0
+            / (vdesk.width.saturating_sub(1).max(1) as f64))
+            .round()
+            .clamp(0.0, 65535.0) as i32;
+        let vy = ((ny - vdesk.top as f64) * 65535.0
+            / (vdesk.height.saturating_sub(1).max(1) as f64))
+            .round()
+            .clamp(0.0, 65535.0) as i32;
+        events.push(raw_mouse(
+            MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE,
+            vx,
+            vy,
+            0,
+        ));
+        let norm_x = ((nx - mon.left as f64) / span_x).clamp(0.0, 1.0);
+        let norm_y = ((ny - mon.top as f64) / span_y).clamp(0.0, 1.0);
+        return Some((events, norm_x, norm_y));
+    }
+
+    // In-place click/drag without jumping the cursor unless it drifted onto another monitor
+    if base_x != cur_x || base_y != cur_y {
+        let vx = ((base_x as f64 - vdesk.left as f64) * 65535.0
+            / (vdesk.width.saturating_sub(1).max(1) as f64))
+            .round()
+            .clamp(0.0, 65535.0) as i32;
+        let vy = ((base_y as f64 - vdesk.top as f64) * 65535.0
+            / (vdesk.height.saturating_sub(1).max(1) as f64))
+            .round()
+            .clamp(0.0, 65535.0) as i32;
+        events.push(raw_mouse(
+            MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE,
+            vx,
+            vy,
+            0,
+        ));
+    }
+    match action {
+        "relclick" => {
+            events.push(raw_mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0));
+            events.push(raw_mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0));
+        }
+        "relright" => {
+            events.push(raw_mouse(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0));
+            events.push(raw_mouse(MOUSEEVENTF_RIGHTUP, 0, 0, 0));
+        }
+        "reldown" => {
+            let f = match button.unwrap_or(0) {
+                1 => MOUSEEVENTF_MIDDLEDOWN,
+                2 => MOUSEEVENTF_RIGHTDOWN,
+                _ => MOUSEEVENTF_LEFTDOWN,
+            };
+            events.push(raw_mouse(f, 0, 0, 0));
+        }
+        "relup" => {
+            let f = match button.unwrap_or(0) {
+                1 => MOUSEEVENTF_MIDDLEUP,
+                2 => MOUSEEVENTF_RIGHTUP,
+                _ => MOUSEEVENTF_LEFTUP,
+            };
+            events.push(raw_mouse(f, 0, 0, 0));
+        }
+        _ => return None,
+    }
+    let norm_x = ((base_x - mon.left) as f64 / span_x).clamp(0.0, 1.0);
+    let norm_y = ((base_y - mon.top) as f64 / span_y).clamp(0.0, 1.0);
+    Some((events, norm_x, norm_y))
+}
+
 fn raw_key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> RawInputEvent {
     RawInputEvent::Key {
         vk: vk.0,
@@ -1919,6 +2065,9 @@ fn map_virtual_key(key: &str) -> Option<(VIRTUAL_KEY, bool)> {
         "ArrowRight" => (VK_RIGHT, true),
         "ArrowUp" => (VK_UP, true),
         "ArrowDown" => (VK_DOWN, true),
+        "PrintScreen" => (VK_SNAPSHOT, true),
+        "ScrollLock" => (VK_SCROLL, false),
+        "Pause" => (VK_PAUSE, false),
         "Meta" | "OS" => (VK_LWIN, true),
         "F1" => (VK_F1, false),
         "F2" => (VK_F2, false),
@@ -2143,6 +2292,8 @@ mod tests {
             pulse: now,
             duration_secs: 300,
             monitor: primary_mon(),
+            rem_x: 0.0,
+            rem_y: 0.0,
             banner: None,
         };
         assert!(!session.accepts("session", now));
@@ -2271,5 +2422,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(vn.len(), 2);
+
+        // Relative trackpad mouse preserves sub-pixel precision & clicks in-place without jumping
+        let mut rx = 0.0;
+        let mut ry = 0.0;
+        let (m1, nx, ny) = build_relative_mouse(
+            "rel",
+            Some(0.1),
+            Some(-0.05),
+            None,
+            2400,
+            500,
+            &mut rx,
+            &mut ry,
+            &right_mon,
+            vd,
+        )
+        .unwrap();
+        assert_eq!(m1.len(), 1);
+        assert!(nx > 0.34 && nx < 0.36);
+        assert!(ny > 0.40 && ny < 0.42);
+        let (clk, _, _) = build_relative_mouse(
+            "relclick",
+            None,
+            None,
+            None,
+            2400,
+            500,
+            &mut rx,
+            &mut ry,
+            &right_mon,
+            vd,
+        )
+        .unwrap();
+        assert_eq!(clk.len(), 2); // Pure LEFTDOWN + LEFTUP with zero cursor jump!
     }
 }

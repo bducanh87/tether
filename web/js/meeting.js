@@ -1,5 +1,5 @@
 import { Call } from './call.js?v=1.3.0';
-import { Presentation } from './presentation.js?v=1.4.2';
+import { Presentation } from './presentation.js?v=1.5.0';
 import { t } from './i18n.js?v=1.3.0';
 import { triggerBlobDownload } from './sink.js';
 

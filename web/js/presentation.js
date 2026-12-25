@@ -1,4 +1,4 @@
-import { t } from './i18n.js?v=1.5.3';
+import { t } from './i18n.js?v=1.5.1';
 import { randomId } from './crypto.js?v=1.5.1';
 
 const el = id => (typeof document !== 'undefined' ? document.getElementById(id) : null);
@@ -1519,10 +1519,6 @@ export class Presentation {
       if (stage.classList.contains('expanded')) return this.exitFullscreen();
       this.resumeVideo(true);
       enter(false);
-      const iosPhone = /iPhone|iPod/.test(navigator.userAgent || '');
-      const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches ||
-        matchMedia('(display-mode: fullscreen)').matches;
-      if (iosPhone && !standalone) this.owner.toast?.(t('screen.ios_fullscreen_hint'));
     };
     video.onclick = () => {
       this.resumeVideo(true);

@@ -157,7 +157,6 @@ const DICT = {
 
     'screen.title': 'Phát trực tiếp Màn hình & Âm thanh P2P',
     'screen.fullscreen': 'Toàn màn hình',
-    'screen.ios_fullscreen_hint': 'Để ẩn thanh Safari và vẫn điều khiển: Chia sẻ → Thêm vào Màn hình chính → bật Mở dưới dạng ứng dụng web, rồi mở biểu tượng Tether.',
     'screen.exit_fullscreen': 'Thoát toàn màn hình',
     'screen.play': 'Phát video',
     'screen.resume': 'Chạm vào video để xem tiếp',
@@ -434,7 +433,6 @@ const DICT = {
 
     'screen.title': 'Live P2P Screen & Audio Stream',
     'screen.fullscreen': 'Fullscreen',
-    'screen.ios_fullscreen_hint': 'To hide Safari bars and keep remote control: Share → Add to Home Screen → enable Open as Web App, then launch the Tether icon.',
     'screen.exit_fullscreen': 'Exit fullscreen',
     'screen.play': 'Play video',
     'screen.resume': 'Tap the video to resume',

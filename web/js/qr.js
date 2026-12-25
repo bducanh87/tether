@@ -346,3 +346,263 @@ export function renderQrSvg(text, { margin = 3, fg = 'currentColor', bg = 'trans
   const bgRect = bg !== 'transparent' ? `<rect width="${full}" height="${full}" fill="${bg}" rx="2"/>` : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${full} ${full}" shape-rendering="crispEdges" role="img" aria-label="QR Code">${bgRect}<path d="${d}" fill="${fg}"/></svg>`;
 }
+
+// ============================================================================
+// Multi-Pass QR Decoder Helpers (Handles Dark-Mode Monitor Photos & LCD Moiré)
+// ============================================================================
+
+export function findBrightQrRegion(rgba, width, height) {
+  const N = 16;
+  if (!rgba || width < N || height < N) return null;
+  const grid = new Float64Array(N * N);
+  let maxLum = 0;
+  let totalSum = 0;
+
+  for (let gy = 0; gy < N; gy++) {
+    const y0 = Math.floor((gy * height) / N);
+    const y1 = Math.max(y0 + 1, Math.floor(((gy + 1) * height) / N));
+    for (let gx = 0; gx < N; gx++) {
+      const x0 = Math.floor((gx * width) / N);
+      const x1 = Math.max(x0 + 1, Math.floor(((gx + 1) * width) / N));
+      let sum = 0;
+      let count = 0;
+      const stepY = Math.max(1, Math.floor((y1 - y0) / 8));
+      const stepX = Math.max(1, Math.floor((x1 - x0) / 8));
+      for (let y = y0; y < y1; y += stepY) {
+        const rowOff = y * width * 4;
+        for (let x = x0; x < x1; x += stepX) {
+          const i = rowOff + x * 4;
+          sum += 0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2];
+          count++;
+        }
+      }
+      const avg = count ? sum / count : 0;
+      grid[gy * N + gx] = avg;
+      if (avg > maxLum) maxLum = avg;
+      totalSum += avg;
+    }
+  }
+
+  const meanLum = totalSum / (N * N);
+  if (maxLum < 100 || meanLum > maxLum * 0.85) return null;
+
+  // QR interiors average ~50% black + 50% white modules, so use a threshold relative
+  // to both peak and background mean so dark-mode monitor QR cards stay intact.
+  const thresh = Math.max(85, Math.min(maxLum * 0.55, Math.max(110, meanLum * 2.5)));
+  let seed = -1;
+  let bestVal = -1;
+  for (let i = 0; i < N * N; i++) {
+    if (grid[i] > bestVal) {
+      bestVal = grid[i];
+      seed = i;
+    }
+  }
+  if (seed < 0 || grid[seed] < thresh) return null;
+
+  // BFS flood-fill connected bright component (isolates the QR card from small UI highlights)
+  const visited = new Uint8Array(N * N);
+  const queue = [seed];
+  visited[seed] = 1;
+  let minGx = N;
+  let maxGx = -1;
+  let minGy = N;
+  let maxGy = -1;
+  let cellCount = 0;
+
+  while (queue.length > 0) {
+    const idx = queue.pop();
+    const gx = idx % N;
+    const gy = (idx - gx) / N;
+    cellCount++;
+    if (gx < minGx) minGx = gx;
+    if (gx > maxGx) maxGx = gx;
+    if (gy < minGy) minGy = gy;
+    if (gy > maxGy) maxGy = gy;
+
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const nx = gx + dx;
+      const ny = gy + dy;
+      if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
+      const nIdx = ny * N + nx;
+      if (!visited[nIdx] && grid[nIdx] >= thresh) {
+        visited[nIdx] = 1;
+        queue.push(nIdx);
+      }
+    }
+  }
+
+  if (cellCount === 0) return null;
+
+  const x = minGx / N;
+  const y = minGy / N;
+  const w = (maxGx + 1 - minGx) / N;
+  const h = (maxGy + 1 - minGy) / N;
+  const area = w * h;
+  if (area < 0.015 || area > 0.85) return null;
+
+  // Expand by at least 1 grid cell (or 25%) to keep straddling QR quiet zones intact
+  const padX = Math.max(1 / N, w * 0.25);
+  const padY = Math.max(1 / N, h * 0.25);
+  const nx = Math.max(0, x - padX);
+  const ny = Math.max(0, y - padY);
+  const nx2 = Math.min(1, x + w + padX);
+  const ny2 = Math.min(1, y + h + padY);
+  return { x: nx, y: ny, w: nx2 - nx, h: ny2 - ny };
+}
+
+export function enhanceQrContrast(rgba, width, height, smooth = false) {
+  const n = width * height;
+  const lum = new Uint8Array(n);
+  const hist = new Uint32Array(256);
+
+  for (let i = 0; i < n; i++) {
+    const p = i * 4;
+    const g = Math.round(0.2126 * rgba[p] + 0.7152 * rgba[p + 1] + 0.0722 * rgba[p + 2]);
+    lum[i] = g;
+  }
+
+  let src = lum;
+  if (smooth && width > 2 && height > 2) {
+    // Lightweight separable [1, 2, 1] / 4 blur to suppress LCD subpixel moiré stripes
+    const tmp = new Uint8Array(n);
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      tmp[row] = lum[row];
+      for (let x = 1; x < width - 1; x++) {
+        tmp[row + x] = (lum[row + x - 1] + (lum[row + x] << 1) + lum[row + x + 1]) >> 2;
+      }
+      tmp[row + width - 1] = lum[row + width - 1];
+    }
+    const outLum = new Uint8Array(n);
+    for (let x = 0; x < width; x++) {
+      outLum[x] = tmp[x];
+      for (let y = 1; y < height - 1; y++) {
+        const idx = y * width + x;
+        outLum[idx] = (tmp[idx - width] + (tmp[idx] << 1) + tmp[idx + width]) >> 2;
+      }
+      outLum[(height - 1) * width + x] = tmp[(height - 1) * width + x];
+    }
+    src = outLum;
+  }
+
+  for (let i = 0; i < n; i++) hist[src[i]]++;
+
+  const loTarget = Math.floor(n * 0.03);
+  const hiTarget = Math.floor(n * 0.97);
+  let acc = 0;
+  let lo = 0;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc >= loTarget) {
+      lo = v;
+      break;
+    }
+  }
+  acc = 0;
+  let hi = 255;
+  for (let v = 255; v >= 0; v--) {
+    acc += hist[v];
+    if (acc >= n - hiTarget) {
+      hi = v;
+      break;
+    }
+  }
+
+  const span = Math.max(1, hi - lo);
+  const out = new Uint8ClampedArray(n * 4);
+  for (let i = 0; i < n; i++) {
+    let val = Math.round(((src[i] - lo) * 255) / span);
+    if (val < 0) val = 0;
+    else if (val > 255) val = 255;
+    const p = i * 4;
+    out[p] = val;
+    out[p + 1] = val;
+    out[p + 2] = val;
+    out[p + 3] = 255;
+  }
+  return out;
+}
+
+export function decodeQrFromCanvasSource(drawCrop, srcW, srcH, jsQrFn) {
+  if (!drawCrop || !jsQrFn || srcW < 1 || srcH < 1) return null;
+
+  const tryJsQr = (buf, w, h) => {
+    const hit = jsQrFn(buf, w, h, { inversionAttempts: 'attemptBoth' });
+    return hit?.data || null;
+  };
+
+  const renderScaled = (sx, sy, sw, sh, maxDim) => {
+    const scale = Math.min(1, maxDim / Math.max(sw, sh, 1));
+    const dw = Math.max(1, Math.round(sw * scale));
+    const dh = Math.max(1, Math.round(sh * scale));
+    return drawCrop(sx, sy, sw, sh, dw, dh);
+  };
+
+  // Pass 1: Full frame at 1200px
+  const full1200 = renderScaled(0, 0, srcW, srcH, 1200);
+  if (full1200) {
+    const d = tryJsQr(full1200.data, full1200.width, full1200.height);
+    if (d) return d;
+  }
+
+  // Pass 2: Full frame at 720px (suppresses close-up LCD moiré & sensor noise)
+  const full720 = renderScaled(0, 0, srcW, srcH, 720);
+  if (full720) {
+    const d = tryJsQr(full720.data, full720.width, full720.height);
+    if (d) return d;
+  }
+
+  // Pass 3: Auto bright-region ROI crop from full-res source (dark-mode monitor photos)
+  const roiSource = full720 || full1200;
+  if (roiSource) {
+    const region = findBrightQrRegion(roiSource.data, roiSource.width, roiSource.height);
+    if (region) {
+      const sx = Math.max(0, Math.floor(region.x * srcW));
+      const sy = Math.max(0, Math.floor(region.y * srcH));
+      const sw = Math.max(1, Math.min(srcW - sx, Math.ceil(region.w * srcW)));
+      const sh = Math.max(1, Math.min(srcH - sy, Math.ceil(region.h * srcH)));
+      const roi = renderScaled(sx, sy, sw, sh, 640);
+      if (roi) {
+        let d = tryJsQr(roi.data, roi.width, roi.height);
+        if (d) return d;
+        d = tryJsQr(enhanceQrContrast(roi.data, roi.width, roi.height, false), roi.width, roi.height);
+        if (d) return d;
+        d = tryJsQr(enhanceQrContrast(roi.data, roi.width, roi.height, true), roi.width, roi.height);
+        if (d) return d;
+      }
+    }
+  }
+
+  // Pass 4: Higher-res full frame at 1800px for distant/small QR codes
+  if (Math.max(srcW, srcH) > 1250) {
+    const full1800 = renderScaled(0, 0, srcW, srcH, 1800);
+    if (full1800) {
+      const d = tryJsQr(full1800.data, full1800.width, full1800.height);
+      if (d) return d;
+    }
+  }
+
+  // Pass 5: Centered square crops (65% and 45%)
+  const minSide = Math.min(srcW, srcH);
+  for (const frac of [0.65, 0.45]) {
+    const side = Math.max(1, Math.round(minSide * frac));
+    const sx = Math.floor((srcW - side) / 2);
+    const sy = Math.floor((srcH - side) / 2);
+    const crop = renderScaled(sx, sy, side, side, 720);
+    if (crop) {
+      let d = tryJsQr(crop.data, crop.width, crop.height);
+      if (d) return d;
+      d = tryJsQr(enhanceQrContrast(crop.data, crop.width, crop.height, false), crop.width, crop.height);
+      if (d) return d;
+    }
+  }
+
+  // Pass 6: Contrast-stretched + de-moiré pass on 720px full frame
+  if (full720) {
+    const stretched = enhanceQrContrast(full720.data, full720.width, full720.height, true);
+    const d = tryJsQr(stretched, full720.width, full720.height);
+    if (d) return d;
+  }
+
+  return null;
+}

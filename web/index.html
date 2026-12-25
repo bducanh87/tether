@@ -11,21 +11,21 @@
   <title>Tether — Post-Quantum P2P E2EE File Transfer &amp; Live Workspace</title>
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/css/style.css?v=1.5.4">
-  <link rel="modulepreload" href="/js/app.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/room.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/meeting.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/presentation.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/call.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/screen.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/i18n.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/crypto.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/pq.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/transfer.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/sink.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/qr.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/zip.js?v=1.5.4">
-  <link rel="modulepreload" href="/js/highlight.js?v=1.5.4">
+  <link rel="stylesheet" href="/css/style.css?v=1.5.5">
+  <link rel="modulepreload" href="/js/app.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/room.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/meeting.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/presentation.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/call.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/screen.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/i18n.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/crypto.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/pq.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/transfer.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/sink.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/qr.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/zip.js?v=1.5.5">
+  <link rel="modulepreload" href="/js/highlight.js?v=1.5.5">
 </head>
 <body>
   <!-- Ambient Precision Grid & Optical Glow Backdrop -->
@@ -112,7 +112,7 @@
         </div>
       </div>
 
-      <nav class="topnav-right" aria-label="Controls">
+      <nav class="topnav-actions" aria-label="Room controls">
         <button id="btn-scan-qr" class="nav-link" type="button">
           <svg class="icon"><use href="#i-qr-scan"/></svg>
           <span data-i18n="nav.scan_qr">Quét QR</span>
@@ -125,6 +125,9 @@
           <svg class="icon"><use href="#i-refresh"/></svg>
           <span data-i18n="nav.new_room">Phòng mới</span>
         </button>
+      </nav>
+
+      <div class="topnav-utils">
         <span class="nav-sep" aria-hidden="true"></span>
         <button id="btn-lang" class="nav-link nav-link-compact" type="button" data-i18n-title="nav.lang_toggle">
           <svg class="icon"><use href="#i-globe"/></svg>
@@ -134,7 +137,7 @@
           <svg class="icon"><use id="theme-icon-use" href="#i-auto"/></svg>
           <span id="theme-label" data-i18n="nav.theme_auto">Tự động</span>
         </button>
-      </nav>
+      </div>
     </div>
   </header>
 
@@ -924,9 +927,11 @@
         <div class="qr-scan-reticle" aria-hidden="true"><span class="qr-scan-beam"></span></div>
       </div>
       <p id="qr-scan-status" class="qr-scan-status" role="status"></p>
-      <input id="qr-photo-input" type="file" accept="image/*" capture="environment" class="hidden">
+      <input id="qr-camera-input" type="file" accept="image/*" capture="environment" class="hidden">
+      <input id="qr-photo-input" type="file" accept="image/*" class="hidden">
       <div class="modal-foot">
-        <button id="btn-qr-photo" type="button" class="btn btn-ghost" data-i18n="qrscan.photo_btn">Chụp / Chọn ảnh QR</button>
+        <button id="btn-qr-camera" type="button" class="btn btn-primary" data-i18n="qrscan.camera_btn">Chụp ảnh QR</button>
+        <button id="btn-qr-photo" type="button" class="btn btn-ghost" data-i18n="qrscan.library_btn">Chọn từ thư viện</button>
         <button type="button" class="btn btn-ghost" data-close-modal="modal-qr-scan" data-i18n="sec.close">Đóng</button>
       </div>
     </div>
@@ -935,6 +940,6 @@
   <!-- Toast Stack -->
   <div id="toast-container" class="toast-stack" aria-live="polite"></div>
 
-  <script type="module" src="/js/app.js?v=1.5.4"></script>
+  <script type="module" src="/js/app.js?v=1.5.5"></script>
 </body>
 </html>

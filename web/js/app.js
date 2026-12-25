@@ -3,19 +3,19 @@
 // Post-Quantum Hybrid X-Wing (ML-KEM-768 + X25519) E2EE, Automatic Host Failover,
 // AirDrop LAN Radar, Recursive Folder Drop, Ctrl+V Paste, Live Preview, Screen Share & ZIP Builder.
 
-import { TetherClient } from './room.js?v=1.5.4';
-import { ScreenMonitor } from './screen.js?v=1.5.4';
-import { Meeting } from './meeting.js?v=1.5.4';
-import { deriveRoomPasswordVerifier, randomId } from './crypto.js?v=1.5.4';
+import { TetherClient } from './room.js?v=1.5.5';
+import { ScreenMonitor } from './screen.js?v=1.5.5';
+import { Meeting } from './meeting.js?v=1.5.5';
+import { deriveRoomPasswordVerifier, randomId } from './crypto.js?v=1.5.5';
 import {
   t,
   applyI18nToDom,
   applyThemeToDom,
   toggleLang,
   toggleTheme,
-} from './i18n.js?v=1.5.4';
-import { renderQrSvg } from './qr.js?v=1.5.4';
-import { buildZipBlob } from './zip.js?v=1.5.4';
+} from './i18n.js?v=1.5.5';
+import { renderQrSvg, decodeQrFromCanvasSource } from './qr.js?v=1.5.5';
+import { buildZipBlob } from './zip.js?v=1.5.5';
 import {
   triggerBlobDownload,
   pickSaveFileHandle,
@@ -28,14 +28,14 @@ import {
   ensureDirectoryWritePermission,
   createUniqueFileInDirectory,
   writeBlobToFileHandle,
-} from './sink.js?v=1.5.4';
+} from './sink.js?v=1.5.5';
 import {
   escapeHtml,
   highlightCodeHtml,
   detectLanguageFromFilename,
   detectLanguageFromContent,
   looksLikeCode,
-} from './highlight.js?v=1.5.4';
+} from './highlight.js?v=1.5.5';
 
 const client = new TetherClient();
 const monitor = new ScreenMonitor(client, renderMetrics);
@@ -1483,10 +1483,16 @@ function bindDomEvents() {
   let qrDetector = null;
   let jsQrPromise = null;
   let lastQrInvalidToast = 0;
+  let qrScanTick = 0;
 
   const loadJsQr = () => {
     if (!jsQrPromise) {
-      jsQrPromise = import('./jsqr.js?v=1.5.4').then((m) => m.default || m.jsQR);
+      jsQrPromise = import('./jsqr.js?v=1.5.5')
+        .then((m) => m.default || m.jsQR)
+        .catch((err) => {
+          jsQrPromise = null;
+          throw err;
+        });
     }
     return jsQrPromise;
   };
@@ -1535,21 +1541,27 @@ function bindDomEvents() {
     const stageEl = document.getElementById('qr-scan-stage');
     const video = document.getElementById('qr-scan-video');
     const statusEl = document.getElementById('qr-scan-status');
+    const cameraBtn = document.getElementById('btn-qr-camera');
     const photoBtn = document.getElementById('btn-qr-photo');
-    if (!modal || !stageEl || !video || !statusEl || !photoBtn) return;
+    if (!modal || !stageEl || !video || !statusEl || !cameraBtn || !photoBtn) return;
 
     stopQrScanner();
+    qrScanTick = 0;
     openModal('modal-qr-scan');
 
     if (!navigator.mediaDevices?.getUserMedia) {
       stageEl.classList.add('hidden');
       statusEl.textContent = t('qrscan.http_photo_hint');
-      photoBtn.classList.remove('btn-ghost');
-      photoBtn.classList.add('btn-primary');
+      cameraBtn.classList.remove('btn-ghost');
+      cameraBtn.classList.add('btn-primary');
+      photoBtn.classList.remove('btn-primary');
+      photoBtn.classList.add('btn-ghost');
       return;
     }
 
     stageEl.classList.remove('hidden');
+    cameraBtn.classList.remove('btn-primary');
+    cameraBtn.classList.add('btn-ghost');
     photoBtn.classList.remove('btn-primary');
     photoBtn.classList.add('btn-ghost');
     statusEl.textContent = t('qrscan.starting');
@@ -1587,15 +1599,31 @@ function bindDomEvents() {
             const codes = await qrDetector.detect(video).catch(() => []);
             if (codes?.length && codes[0].rawValue) decoded = codes[0].rawValue;
           } else if (jsQrFn) {
-            const scale = Math.min(1, 720 / video.videoWidth);
-            const w = Math.max(1, Math.round(video.videoWidth * scale));
-            const h = Math.max(1, Math.round(video.videoHeight * scale));
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const isCenterCrop = (qrScanTick++ % 2) === 1;
+            let sx = 0;
+            let sy = 0;
+            let sw = vw;
+            let sh = vh;
+            let maxDim = 640;
+            if (isCenterCrop) {
+              const side = Math.max(1, Math.round(Math.min(vw, vh) * 0.7));
+              sx = Math.floor((vw - side) / 2);
+              sy = Math.floor((vh - side) / 2);
+              sw = side;
+              sh = side;
+              maxDim = 480;
+            }
+            const scale = Math.min(1, maxDim / Math.max(sw, sh, 1));
+            const w = Math.max(1, Math.round(sw * scale));
+            const h = Math.max(1, Math.round(sh * scale));
             if (qrCanvas.width !== w || qrCanvas.height !== h) {
               qrCanvas.width = w;
               qrCanvas.height = h;
             }
             const ctx = qrCanvas.getContext('2d', { willReadFrequently: true });
-            ctx.drawImage(video, 0, 0, w, h);
+            ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
             const imgData = ctx.getImageData(0, 0, w, h);
             const hit = jsQrFn(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
             if (hit?.data) decoded = hit.data;
@@ -1610,8 +1638,10 @@ function bindDomEvents() {
     } catch {
       stageEl.classList.add('hidden');
       statusEl.textContent = t('qrscan.denied');
-      photoBtn.classList.remove('btn-ghost');
-      photoBtn.classList.add('btn-primary');
+      cameraBtn.classList.remove('btn-ghost');
+      cameraBtn.classList.add('btn-primary');
+      photoBtn.classList.remove('btn-primary');
+      photoBtn.classList.add('btn-ghost');
     }
   };
 
@@ -1619,54 +1649,89 @@ function bindDomEvents() {
     if (!file) return;
     const statusEl = document.getElementById('qr-scan-status');
     if (statusEl) statusEl.textContent = t('qrscan.decoding');
+    await new Promise((r) => setTimeout(r, 20));
     try {
-      const jsQrFn = await loadJsQr();
-      const canvas = document.createElement('canvas');
       let srcW = 0;
       let srcH = 0;
       let drawSource = null;
       let cleanup = () => {};
 
-      if (typeof createImageBitmap === 'function') {
-        try {
-          const bmp = await createImageBitmap(file);
-          srcW = bmp.width;
-          srcH = bmp.height;
-          drawSource = bmp;
-          cleanup = () => bmp.close?.();
-        } catch {}
-      }
-      if (!drawSource) {
-        const url = URL.createObjectURL(file);
-        try {
-          const img = await new Promise((resolve, reject) => {
-            const el = new Image();
-            el.onload = () => resolve(el);
-            el.onerror = () => reject(new Error('Image load failed'));
-            el.src = url;
-          });
-          srcW = img.naturalWidth || img.width;
-          srcH = img.naturalHeight || img.height;
+      // Prefer <img> via object URL + img.decode() first for reliable iOS JPEG/HEIC & EXIF orientation handling
+      const url = URL.createObjectURL(file);
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('Image load failed'));
+          el.src = url;
+        });
+        await img.decode?.().catch(() => {});
+        const nw = img.naturalWidth || img.width;
+        const nh = img.naturalHeight || img.height;
+        if (nw > 0 && nh > 0) {
+          srcW = nw;
+          srcH = nh;
           drawSource = img;
           cleanup = () => URL.revokeObjectURL(url);
-        } catch (err) {
+        } else {
           URL.revokeObjectURL(url);
-          throw err;
         }
+      } catch {
+        URL.revokeObjectURL(url);
+      }
+
+      if (!drawSource && typeof createImageBitmap === 'function') {
+        try {
+          const bmp = await createImageBitmap(file);
+          if (bmp.width > 0 && bmp.height > 0) {
+            srcW = bmp.width;
+            srcH = bmp.height;
+            drawSource = bmp;
+            cleanup = () => bmp.close?.();
+          } else {
+            bmp.close?.();
+          }
+        } catch {}
+      }
+
+      if (!drawSource) {
+        throw new Error('Could not decode selected image');
       }
 
       try {
-        const scale = Math.min(1, 1200 / Math.max(srcW, srcH, 1));
-        const w = Math.max(1, Math.round(srcW * scale));
-        const h = Math.max(1, Math.round(srcH * scale));
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        ctx.drawImage(drawSource, 0, 0, w, h);
-        const imgData = ctx.getImageData(0, 0, w, h);
-        const hit = jsQrFn(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
-        if (hit?.data) {
-          const ok = await handleScannedQrText(hit.data);
+        let decoded = null;
+
+        // Native BarcodeDetector fast-path when available
+        if (typeof window.BarcodeDetector === 'function') {
+          try {
+            if (!qrDetector) {
+              qrDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+            }
+            const codes = await qrDetector.detect(drawSource).catch(() => []);
+            if (codes?.length && codes[0].rawValue) decoded = codes[0].rawValue;
+          } catch {}
+        }
+
+        if (!decoded) {
+          const jsQrFn = await loadJsQr();
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          const drawCrop = (sx, sy, sw, sh, dstW, dstH) => {
+            if (canvas.width !== dstW || canvas.height !== dstH) {
+              canvas.width = dstW;
+              canvas.height = dstH;
+            }
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(drawSource, sx, sy, sw, sh, 0, 0, dstW, dstH);
+            const imgData = ctx.getImageData(0, 0, dstW, dstH);
+            return { data: imgData.data, width: dstW, height: dstH };
+          };
+          decoded = decodeQrFromCanvasSource(drawCrop, srcW, srcH, jsQrFn);
+        }
+
+        if (decoded) {
+          const ok = await handleScannedQrText(decoded);
           if (!ok && statusEl) statusEl.textContent = t('qrscan.invalid');
         } else {
           if (statusEl) statusEl.textContent = t('qrscan.not_found');
@@ -1675,7 +1740,8 @@ function bindDomEvents() {
       } finally {
         cleanup();
       }
-    } catch {
+    } catch (err) {
+      console.warn('[Tether QR]', err);
       if (statusEl) statusEl.textContent = t('qrscan.not_found');
       showToast(t('qrscan.not_found'), 'warn');
     }
@@ -1685,6 +1751,17 @@ function bindDomEvents() {
   document.getElementById('btn-join-scan-qr')?.addEventListener('click', () => {
     closeModal('modal-join');
     openQrScanner();
+  });
+  document.getElementById('btn-qr-camera')?.addEventListener('click', () => {
+    const inp = document.getElementById('qr-camera-input');
+    if (inp) {
+      inp.value = '';
+      inp.click();
+    }
+  });
+  document.getElementById('qr-camera-input')?.addEventListener('change', (ev) => {
+    const file = ev.target.files?.[0];
+    if (file) decodeQrFromFile(file);
   });
   document.getElementById('btn-qr-photo')?.addEventListener('click', () => {
     const inp = document.getElementById('qr-photo-input');

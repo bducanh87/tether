@@ -36,7 +36,7 @@ import {
   xwingEncapsulate,
   xwingDecapsulate,
 } from '../../web/js/pq.js';
-import { renderQrSvg, encodeQrMatrix } from '../../web/js/qr.js';
+import { renderQrSvg, encodeQrMatrix, findBrightQrRegion, enhanceQrContrast, decodeQrFromCanvasSource } from '../../web/js/qr.js';
 import { buildZipBlob, crc32Update } from '../../web/js/zip.js';
 import { highlightCodeHtml, detectLanguageFromContent } from '../../web/js/highlight.js';
 import { serveOutgoingFile, receiveTransferAttempt, TransferError } from '../../web/js/transfer.js';
@@ -442,4 +442,81 @@ test('Built-in QR scanner round-trips renderQrSvg room URL via vendored jsQR', a
   const decoded = jsQR(rgba, imgSize, imgSize, { inversionAttempts: 'dontInvert' });
   assert.ok(decoded, 'jsQR failed to decode generated QR SVG');
   assert.equal(decoded.data, roomUrl);
+});
+
+test('Multi-pass QR decoder recovers small overexposed dark-monitor QR with LCD moiré', async () => {
+  const { default: jsQR } = await import('../../web/js/jsqr.js');
+  const roomUrl = 'http://172.30.1.199:54321/r/agh-xmg2-bq2#xXgYRaPJiKbX23UVObBXSmNwWBfrsgJjgzd-Fvvt9oU';
+  const { size, modules } = encodeQrMatrix(roomUrl);
+  const quiet = 4;
+  const fullMod = size + quiet * 2;
+
+  // Build a 1600x1200 dark-mode desktop scene (#080d14) with a small (~19% width) bright QR card
+  // that is off-center, overexposed/low-contrast, and overlaid with horizontal LCD moiré ripples.
+  const srcW = 1600;
+  const srcH = 1200;
+  const scene = new Uint8ClampedArray(srcW * srcH * 4);
+  for (let i = 0; i < srcW * srcH; i++) {
+    const p = i * 4;
+    scene[p] = 8;
+    scene[p + 1] = 13;
+    scene[p + 2] = 20;
+    scene[p + 3] = 255;
+  }
+
+  // Embed QR card off-center at (180, 260), ~300px wide (~19% of frame width)
+  const cardScale = 6; // fullMod ~49 -> ~294px
+  const cardSize = fullMod * cardScale;
+  const ox = 180;
+  const oy = 260;
+  for (let y = 0; y < cardSize; y++) {
+    const my = Math.floor(y / cardScale) - quiet;
+    const moire = ((y % 3 === 0) ? 26 : -14);
+    for (let x = 0; x < cardSize; x++) {
+      const mx = Math.floor(x / cardScale) - quiet;
+      const isDark = my >= 0 && my < size && mx >= 0 && mx < size && modules[my][mx];
+      // Low contrast / slightly washed out monitor photo (dark = 130, light = 225) + moiré
+      const base = isDark ? 130 : 225;
+      const v = Math.max(0, Math.min(255, base + moire));
+      const p = ((oy + y) * srcW + (ox + x)) * 4;
+      scene[p] = v;
+      scene[p + 1] = v;
+      scene[p + 2] = v;
+      scene[p + 3] = 255;
+    }
+  }
+
+  // Pure nearest/box-area sampler matching canvas drawImage crop + scale
+  const drawCrop = (sx, sy, sw, sh, dstW, dstH) => {
+    const out = new Uint8ClampedArray(dstW * dstH * 4);
+    for (let dy = 0; dy < dstH; dy++) {
+      const syf = Math.min(srcH - 1, Math.floor(sy + ((dy + 0.5) * sh) / dstH));
+      for (let dx = 0; dx < dstW; dx++) {
+        const sxf = Math.min(srcW - 1, Math.floor(sx + ((dx + 0.5) * sw) / dstW));
+        const sp = (syf * srcW + sxf) * 4;
+        const dp = (dy * dstW + dx) * 4;
+        out[dp] = scene[sp];
+        out[dp + 1] = scene[sp + 1];
+        out[dp + 2] = scene[sp + 2];
+        out[dp + 3] = 255;
+      }
+    }
+    return { data: out, width: dstW, height: dstH };
+  };
+
+  // Sanity-check ROI detection finds the off-center bright QR card
+  const roi = findBrightQrRegion(scene, srcW, srcH);
+  assert.ok(roi, 'findBrightQrRegion must locate the bright QR card on dark background');
+  assert.ok(roi.x <= ox / srcW + 0.02 && roi.x + roi.w >= (ox + cardSize) / srcW - 0.02);
+  assert.ok(roi.y <= oy / srcH + 0.02 && roi.y + roi.h >= (oy + cardSize) / srcH - 0.02);
+
+  // Sanity-check contrast enhancement widens dynamic range cleanly
+  const enhanced = enhanceQrContrast(scene, 100, 100, true);
+  assert.equal(enhanced.length, 100 * 100 * 4);
+
+  const t0 = Date.now();
+  const decoded = decodeQrFromCanvasSource(drawCrop, srcW, srcH, jsQR);
+  const elapsedMs = Date.now() - t0;
+  assert.equal(decoded, roomUrl, 'decodeQrFromCanvasSource must decode washed-out dark-monitor QR with moiré');
+  assert.ok(elapsedMs < 1500, `Expected fast multi-pass decode (<1500ms), took ${elapsedMs}ms`);
 });

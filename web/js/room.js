@@ -841,8 +841,8 @@ export class TetherClient extends EventTarget {
   // 5. P2P WebRTC Screen & System Audio Sharing (E2EE Renegotiated)
   // ==========================================================================
 
-  async startScreenShare({ withAudio = true } = {}) {
-    if (!navigator.mediaDevices?.getDisplayMedia) {
+  async startScreenShare({ withAudio = true, externalStream = null } = {}) {
+    if (!externalStream && !navigator.mediaDevices?.getDisplayMedia) {
       throw new Error('Screen sharing is not supported in this browser/context');
     }
     if (!this.roomId) {
@@ -851,7 +851,7 @@ export class TetherClient extends EventTarget {
     this.stopScreenShare();
 
     const room = this.roomId;
-    const stream = await navigator.mediaDevices.getDisplayMedia({
+    const stream = externalStream || await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: { ideal: 60, max: 60 } },
       audio: withAudio,
     });

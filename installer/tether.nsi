@@ -10,7 +10,7 @@ SetCompressor /SOLID lzma
 
 !define APP_NAME        "Tether"
 !define APP_PUBLISHER   "Tether"
-!define APP_VERSION     "1.2.5"
+!define APP_VERSION     "1.3.0"
 !define APP_EXE         "tether.exe"
 !define APP_UNINST_KEY  "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tether"
 !define APP_DESC        "Post-Quantum P2P E2EE File Transfer & Live Workspace"
@@ -23,7 +23,7 @@ RequestExecutionLevel user
 BrandingText "${APP_NAME} ${APP_VERSION} - Post-Quantum P2P E2EE"
 
 ; Version Information embedded on the Setup executable itself
-VIProductVersion "1.2.5.0"
+VIProductVersion "1.3.0.0"
 VIAddVersionKey "ProductName"     "${APP_NAME}"
 VIAddVersionKey "FileDescription" "${APP_NAME} Setup - ${APP_DESC}"
 VIAddVersionKey "CompanyName"     "${APP_PUBLISHER}"
@@ -106,14 +106,24 @@ Section /o "Start ${APP_NAME} with Windows (Background Server)" SecAutostart
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_NAME}" '"$INSTDIR\${APP_EXE}"'
 SectionEnd
 
+Section /o "Admin Remote Control Service (UAC & Lock Screen)" SecService
+  nsExec::ExecToStack '"$INSTDIR\${APP_EXE}" --install-service'
+  Pop $0
+  Pop $1
+SectionEnd
+
 ; Component descriptions
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "Install ${APP_NAME} single-binary P2P E2EE app, icon, and Start Menu shortcuts."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Create a ${APP_NAME} shortcut on your Desktop."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} "Automatically start the local ${APP_NAME} server when signing in to Windows."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecService} "Install the optional TetherService Windows service (prompts UAC) for controlling Admin/UAC windows and the Lock Screen."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
+  nsExec::ExecToStack '"$INSTDIR\${APP_EXE}" --uninstall-service'
+  Pop $0
+  Pop $1
   nsExec::ExecToStack 'taskkill /F /IM ${APP_EXE}'
   Pop $0
   Pop $1

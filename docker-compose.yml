@@ -23,6 +23,8 @@ services:
       TETHER_TURN_HOST: "${TETHER_TURN_HOST:-}"
       TETHER_TURN_PORT: "${TETHER_TURN_PORT:-3478}"
       TETHER_TURN_SECRET: "${TETHER_TURN_SECRET:-}"
+      TETHER_CF_TURN_KEY_ID: "${TETHER_CF_TURN_KEY_ID:-}"
+      TETHER_CF_TURN_API_TOKEN: "${TETHER_CF_TURN_API_TOKEN:-}"
 
   # Optional Coturn TURN relay for strict symmetric-NAT corporate firewalls (activate with `--profile turn`)
   coturn:

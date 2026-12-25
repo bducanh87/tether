@@ -2429,7 +2429,65 @@ input:focus, select:focus, textarea:focus {
   height: 100%;
   min-height: 0;
   max-height: none;
-  transform: scale(var(--video-zoom, 1));
+}
+#screen-video {
+  transform: translate(var(--pan-x, 0px), var(--pan-y, 0px)) scale(var(--video-zoom, 1));
+  transform-origin: center center;
+}
+#remote-shortcuts {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  z-index: 25;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-width: min(92%, 440px);
+  padding: 5px 6px;
+  border-radius: 10px;
+  background: rgba(6, 15, 25, 0.86);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(96, 244, 209, 0.28);
+}
+#remote-shortcuts button {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #eaf7f4;
+  font: 600 11px/1 var(--font);
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#remote-shortcuts button:hover, #remote-shortcuts button:active {
+  background: rgba(67, 230, 194, 0.25);
+  border-color: #43e6c2;
+  color: #fff;
+}
+.meeting-tools { z-index: 20; }
+.meeting-tools .zoom-btn {
+  font: 700 14px/1 var(--font);
+  flex: 0 0 32px;
+}
+.meeting-tools .zoom-badge {
+  flex: 0 0 auto;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+.meeting-tools .zoom-badge.active-zoom { color: #60f4d1; }
+.remote-service-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.modal-divider {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 14px 0;
 }
 #screen-stage:not(.expanded) #stage-fill { display: none; }
 #screen-stage.desktop-fill #screen-video { object-fit: fill; }

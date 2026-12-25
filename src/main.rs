@@ -2,21 +2,136 @@
 
 mod assets;
 mod config;
+#[cfg(windows)]
+mod service;
 mod signaling;
 #[cfg(windows)]
 mod tray;
 
 use axum::{
-    extract::{ConnectInfo, Path, Request, State},
-    http::{header, HeaderMap, HeaderValue},
+    extract::{ConnectInfo, Path, Query, Request, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
-    response::Response,
-    routing::get,
+    response::{IntoResponse, Response},
+    routing::{get, options},
     Router,
 };
 use config::Config;
 use signaling::AppState;
 use std::net::SocketAddr;
+
+#[cfg(windows)]
+pub fn local_capture_token() -> &'static str {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use sha2::{Digest, Sha256};
+    use std::sync::OnceLock;
+    static TOKEN: OnceLock<String> = OnceLock::new();
+    TOKEN.get_or_init(|| {
+        let mut h = Sha256::new();
+        h.update(std::process::id().to_le_bytes());
+        h.update(signaling::now_ms().to_le_bytes());
+        h.update(format!("{:?}", std::time::Instant::now()).as_bytes());
+        URL_SAFE_NO_PAD.encode(h.finalize())
+    })
+}
+
+#[cfg(windows)]
+#[derive(serde::Deserialize)]
+struct CaptureQuery {
+    m: Option<usize>,
+    q: Option<u8>,
+}
+
+#[cfg(windows)]
+fn apply_local_capture_cors(headers: &HeaderMap, out: &mut HeaderMap) {
+    if let Some(orig) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        let cfg = tray::unattended::load_config();
+        let allowed = orig.starts_with("http://localhost:")
+            || orig.starts_with("http://127.0.0.1:")
+            || (!cfg.server_url.is_empty()
+                && orig.eq_ignore_ascii_case(cfg.server_url.trim_end_matches('/')));
+        if allowed {
+            if let Ok(v) = HeaderValue::from_str(orig) {
+                out.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v);
+            }
+            out.insert(
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                HeaderValue::from_static("X-Tether-Local"),
+            );
+            out.insert(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                HeaderValue::from_static("GET, OPTIONS"),
+            );
+            out.insert(
+                header::HeaderName::from_static("access-control-allow-private-network"),
+                HeaderValue::from_static("true"),
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+async fn local_frame_options(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !addr.ip().is_loopback() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    apply_local_capture_cors(&headers, res.headers_mut());
+    res
+}
+
+#[cfg(windows)]
+async fn local_frame_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<CaptureQuery>,
+    headers: HeaderMap,
+) -> Response {
+    if !addr.ip().is_loopback() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let expected = local_capture_token().as_bytes();
+    let got = headers
+        .get("x-tether-local")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .as_bytes();
+    if got.len() != expected.len()
+        || got
+            .iter()
+            .zip(expected.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            != 0
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let mon = q.m.unwrap_or(0);
+    let quality = q.q.unwrap_or(68).clamp(35, 92);
+    let captured = tokio::task::spawn_blocking(move || {
+        tray::unattended::capture_monitor_jpeg(mon, quality)
+    })
+    .await;
+
+    match captured {
+        Ok(Ok((w, h, bytes))) => {
+            let mut res = (StatusCode::OK, bytes).into_response();
+            let rh = res.headers_mut();
+            rh.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+            rh.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if let Ok(v) = HeaderValue::from_str(&w.to_string()) {
+                rh.insert(header::HeaderName::from_static("x-tether-width"), v);
+            }
+            if let Ok(v) = HeaderValue::from_str(&h.to_string()) {
+                rh.insert(header::HeaderName::from_static("x-tether-height"), v);
+            }
+            apply_local_capture_cors(&headers, rh);
+            res
+        }
+        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
 
 fn is_room_slug(s: &str) -> bool {
     // Matches room slugs like `abc-defg-hij` or custom 3..48 alphanumeric/dash slugs without dots
@@ -139,6 +254,20 @@ async fn security_headers_middleware(
 
 #[tokio::main]
 async fn main() {
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.iter().any(|a| a == "--service") {
+            std::process::exit(service::run_windows_service());
+        }
+        if args.iter().any(|a| a == "--install-service") {
+            std::process::exit(service::manage_service(true));
+        }
+        if args.iter().any(|a| a == "--uninstall-service") {
+            std::process::exit(service::manage_service(false));
+        }
+    }
+
     let cfg = match Config::from_env_and_args() {
         Ok(c) => c,
         Err(e) => {
@@ -172,7 +301,12 @@ async fn main() {
         .route("/api/health", get(signaling::health_handler))
         .route("/api/network", get(signaling::network_handler))
         .route("/api/ice", get(signaling::ice_handler))
-        .route("/ws", get(signaling::ws_handler))
+        .route("/ws", get(signaling::ws_handler));
+    #[cfg(windows)]
+    let app = app
+        .route("/api/local/frame", get(local_frame_handler))
+        .route("/api/local/frame", options(local_frame_options));
+    let app = app
         .route("/{*path}", get(catch_all_get))
         .layer(middleware::from_fn_with_state(
             state.clone(),

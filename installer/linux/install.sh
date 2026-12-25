@@ -9,7 +9,7 @@ for arg in "$@"; do
     --systemd) ENABLE_SYSTEMD=true ;;
     -h|--help)
       cat <<'EOF'
-Tether Linux Installer (v1.2.5)
+Tether Linux Installer (v1.3.0)
 
 Usage:
   ./install.sh              Install for current user (~/.local/bin + desktop icon)

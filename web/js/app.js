@@ -3,16 +3,17 @@
 // Post-Quantum Hybrid X-Wing (ML-KEM-768 + X25519) E2EE, Automatic Host Failover,
 // AirDrop LAN Radar, Recursive Folder Drop, Ctrl+V Paste, Live Preview, Screen Share & ZIP Builder.
 
-import { TetherClient } from './room.js?v=1.2.5';
-import { ScreenMonitor } from './screen.js?v=1.2.5';
-import { Meeting } from './meeting.js?v=1.2.5';
+import { TetherClient } from './room.js?v=1.3.0';
+import { ScreenMonitor } from './screen.js?v=1.3.0';
+import { Meeting } from './meeting.js?v=1.3.0';
+import { deriveRoomPasswordVerifier, randomId } from './crypto.js';
 import {
   t,
   applyI18nToDom,
   applyThemeToDom,
   toggleLang,
   toggleTheme,
-} from './i18n.js?v=1.2.5';
+} from './i18n.js?v=1.3.0';
 import { renderQrSvg } from './qr.js';
 import { buildZipBlob } from './zip.js';
 import {
@@ -1909,7 +1910,121 @@ function bindDesktop() {
         setWorkspaceOpen(false);
         closeModal('modal-preview');
         break;
+      case 'remote-settings':
+        openRemoteSettingsModal();
+        break;
     }
+  });
+}
+
+function renderRemoteSettingsUI() {
+  const p = meeting?.presentation;
+  const openBtn = document.getElementById('btn-open-remote-settings');
+  if (openBtn) openBtn.classList.toggle('hidden', !window.chrome?.webview);
+  if (!p) return;
+
+  const monSel = document.getElementById('select-remote-monitor');
+  if (monSel) {
+    monSel.innerHTML = '';
+    const mons = p.monitors?.length ? p.monitors : [{ index: 0, width: screen.width, height: screen.height, primary: true }];
+    for (const m of mons) {
+      const opt = document.createElement('option');
+      opt.value = String(m.index);
+      opt.textContent = `#${m.index + 1} · ${m.width}×${m.height}${m.primary ? ' (Primary)' : ''}`;
+      if (m.index === p.selectedMonitor) opt.selected = true;
+      monSel.appendChild(opt);
+    }
+  }
+  const durSel = document.getElementById('select-remote-duration');
+  if (durSel) durSel.value = String(p.durationSecs ?? 300);
+
+  const svcBadge = document.getElementById('remote-service-status');
+  const svcBtn = document.getElementById('btn-toggle-service');
+  if (svcBadge && svcBtn) {
+    const on = Boolean(p.serviceRunning);
+    svcBadge.textContent = t(on ? 'remote.service_on' : 'remote.service_off');
+    svcBadge.className = on ? 'chip chip-accent' : 'chip';
+    svcBtn.textContent = t(on ? 'remote.uninstall_service' : 'remote.install_service');
+    svcBtn.className = on ? 'btn btn-danger btn-sm' : 'btn btn-primary btn-sm';
+  }
+
+  const u = p.unattended || {};
+  const chk = document.getElementById('chk-unattended-enabled');
+  const srv = document.getElementById('input-unattended-server');
+  const rm = document.getElementById('input-unattended-room');
+  if (chk) chk.checked = Boolean(u.enabled);
+  if (srv && !srv.value) srv.value = u.serverUrl || (location.protocol === 'https:' ? location.origin : 'https://tether.lwl.vn');
+  if (rm && !rm.value) rm.value = u.roomId || client.roomId || `pc-${randomId(6).toLowerCase().replace(/[^a-z0-9]/g, 'x')}`;
+}
+
+function openRemoteSettingsModal() {
+  window.chrome?.webview?.postMessage({ assist: 'check' });
+  renderRemoteSettingsUI();
+  openModal('modal-remote-settings');
+}
+
+function bindRemoteSettingsModal() {
+  document.getElementById('btn-open-remote-settings')?.addEventListener('click', openRemoteSettingsModal);
+  client.addEventListener('desktop-support-updated', renderRemoteSettingsUI);
+
+  document.getElementById('btn-toggle-service')?.addEventListener('click', () => {
+    const on = Boolean(meeting?.presentation?.serviceRunning);
+    window.chrome?.webview?.postMessage({ assist: on ? 'uninstallservice' : 'installservice' });
+    showToast(t('remote.service_prompt'));
+    setTimeout(() => window.chrome?.webview?.postMessage({ assist: 'check' }), 3500);
+  });
+
+  document.getElementById('btn-native-share')?.addEventListener('click', async () => {
+    const idx = Number(document.getElementById('select-remote-monitor')?.value) || 0;
+    try {
+      await meeting?.presentation?.startNativeScreenShare(idx);
+      closeModal('modal-remote-settings');
+    } catch (err) {
+      showToast(err.message || String(err), 'error');
+    }
+  });
+
+  document.getElementById('btn-copy-unattended-link')?.addEventListener('click', () => {
+    const p = meeting?.presentation;
+    const srv = (document.getElementById('input-unattended-server')?.value || location.origin).trim().replace(/\/+$/, '');
+    const roomId = (document.getElementById('input-unattended-room')?.value || client.roomId || '').trim();
+    const key = p?.unattended?.roomKey || client.roomKeyB64 || '';
+    if (!roomId) return;
+    copyText(`${srv}/r/${roomId}${key ? `#${key}` : ''}`, 'room.copied');
+  });
+
+  document.getElementById('btn-save-remote-settings')?.addEventListener('click', async () => {
+    const p = meeting?.presentation;
+    const enabled = Boolean(document.getElementById('chk-unattended-enabled')?.checked);
+    const serverUrl = (document.getElementById('input-unattended-server')?.value || '').trim().replace(/\/+$/, '');
+    const roomId = (document.getElementById('input-unattended-room')?.value || '').trim() || client.roomId || `pc-${randomId(6).toLowerCase()}`;
+    const rawPw = (document.getElementById('input-unattended-password')?.value || '').trim();
+    const monitor = Number(document.getElementById('select-remote-monitor')?.value) || 0;
+    const durationSecs = Number(document.getElementById('select-remote-duration')?.value);
+
+    let passwordVerifier = p?.unattended?.passwordVerifier || '';
+    if (rawPw) {
+      passwordVerifier = await deriveRoomPasswordVerifier(rawPw, roomId);
+    }
+    if (enabled && !passwordVerifier) {
+      showToast(t('remote.need_password'), 'warn');
+      return;
+    }
+    const roomKey = p?.unattended?.roomKey || client.roomKeyB64 || randomId(32);
+
+    window.chrome?.webview?.postMessage({
+      assist: 'unattendedsave',
+      enabled,
+      server_url: serverUrl,
+      room_id: roomId,
+      room_key: roomKey,
+      password_verifier: passwordVerifier,
+      monitor,
+      duration_secs: Number.isFinite(durationSecs) ? durationSecs : 300,
+    });
+    document.getElementById('input-unattended-password').value = '';
+    showToast(t('remote.saved_toast'));
+    closeModal('modal-remote-settings');
   });
 }
 
@@ -2005,6 +2120,7 @@ async function init() {
   meeting = new Meeting(client, showToast);
   bindClientEvents();
   bindDesktop();
+  bindRemoteSettingsModal();
 
   // Restore persisted download folder preference (IndexedDB FileSystemDirectoryHandle)
   loadDirectoryHandlePref()

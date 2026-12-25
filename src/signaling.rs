@@ -238,13 +238,58 @@ fn is_valid_sealed_invite(v: &Value) -> bool {
     obj.len() <= 4 && check_field("epk", 128) && check_field("n", 64) && check_field("ct", 4096)
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct IceServerEntry {
     pub urls: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
+}
+
+struct CachedCfTurn {
+    servers: Vec<IceServerEntry>,
+    expires_at: Instant,
+}
+
+fn parse_cf_turn_response(body: &Value) -> Vec<IceServerEntry> {
+    let parse_one = |obj: &serde_json::Map<String, Value>| -> Option<IceServerEntry> {
+        let urls: Vec<String> = match obj.get("urls") {
+            Some(Value::String(s)) if !s.trim().is_empty() => vec![s.trim().to_string()],
+            Some(Value::Array(arr)) => arr
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect(),
+            _ => return None,
+        };
+        if urls.is_empty() {
+            return None;
+        }
+        Some(IceServerEntry {
+            urls,
+            username: obj
+                .get("username")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            credential: obj
+                .get("credential")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+        })
+    };
+
+    let Some(root) = body.get("iceServers") else {
+        return Vec::new();
+    };
+    match root {
+        Value::Object(obj) => parse_one(obj).into_iter().collect(),
+        Value::Array(arr) => arr
+            .iter()
+            .filter_map(|v| v.as_object().and_then(parse_one))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 pub fn build_stun_servers(cfg: &Config) -> Vec<IceServerEntry> {
@@ -371,16 +416,85 @@ struct Hub {
 pub struct AppState {
     pub cfg: Arc<Config>,
     hub: Arc<RwLock<Hub>>,
+    http: reqwest::Client,
+    cf_turn_cache: Arc<RwLock<Option<CachedCfTurn>>>,
 }
 
 impl AppState {
     pub fn new(cfg: Config) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(6))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         let state = Self {
             cfg: Arc::new(cfg),
             hub: Arc::new(RwLock::new(Hub::default())),
+            http,
+            cf_turn_cache: Arc::new(RwLock::new(None)),
         };
         state.spawn_sweeper();
         state
+    }
+
+    pub async fn resolve_ice_servers(
+        &self,
+        peer_id: &str,
+        host_header: Option<&str>,
+    ) -> Vec<IceServerEntry> {
+        let mut servers = build_ice_servers(&self.cfg, peer_id, host_header);
+        let (Some(key_id), Some(api_token)) = (
+            self.cfg.cf_turn_key_id.as_deref(),
+            self.cfg.cf_turn_api_token.as_deref(),
+        ) else {
+            return servers;
+        };
+
+        // Check in-memory cache first so we never hit Cloudflare API on every WS reconnect.
+        {
+            let guard = self.cf_turn_cache.read().await;
+            if let Some(cached) = guard.as_ref() {
+                if cached.expires_at > Instant::now() {
+                    servers.extend(cached.servers.iter().cloned());
+                    return servers;
+                }
+            }
+        }
+
+        let url = format!(
+            "https://rtc.live.cloudflare.com/v1/turn/keys/{key_id}/credentials/generate-ice-servers"
+        );
+        let ttl = self.cfg.turn_ttl_secs;
+        match self
+            .http
+            .post(&url)
+            .bearer_auth(api_token)
+            .json(&json!({ "ttl": ttl }))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(body) = resp.json::<Value>().await {
+                    let cf_servers = parse_cf_turn_response(&body);
+                    if !cf_servers.is_empty() {
+                        let cache_secs = (ttl / 2).clamp(30, 1800);
+                        let mut guard = self.cf_turn_cache.write().await;
+                        *guard = Some(CachedCfTurn {
+                            servers: cf_servers.clone(),
+                            expires_at: Instant::now() + std::time::Duration::from_secs(cache_secs),
+                        });
+                        servers.extend(cf_servers);
+                    }
+                }
+            }
+            Ok(resp) => {
+                eprintln!("[Tether] Cloudflare TURN API returned HTTP {}", resp.status());
+            }
+            Err(err) => {
+                eprintln!("[Tether] Cloudflare TURN API error: {err}");
+            }
+        }
+
+        servers
     }
 
     fn spawn_sweeper(&self) {
@@ -684,9 +798,11 @@ pub async fn network_handler(
 pub async fn ice_handler(State(state): State<AppState>) -> impl IntoResponse {
     // Public probe endpoint exposes STUN only; ephemeral TURN credentials are issued over Origin-verified /ws registration.
     let ice = build_stun_servers(&state.cfg);
+    let cf_turn = state.cfg.cf_turn_key_id.is_some() && state.cfg.cf_turn_api_token.is_some();
     Json(json!({
         "iceServers": ice,
-        "turnEnabled": state.cfg.turn_secret.is_some(),
+        "turnEnabled": state.cfg.turn_secret.is_some() || cf_turn,
+        "cfTurnEnabled": cf_turn,
     }))
 }
 
@@ -988,7 +1104,9 @@ async fn handle_socket(
                     old_notify.notify_one();
                 }
 
-                let ice = build_ice_servers(&state.cfg, &peer_id, host_hdr.as_deref());
+                let ice = state
+                    .resolve_ice_servers(&peer_id, host_hdr.as_deref())
+                    .await;
                 let lan_ifaces = if is_private_or_loopback(client_ip) {
                     discover_lan_interfaces(state.cfg.port)
                 } else {
@@ -1629,6 +1747,35 @@ mod tests {
         let v6_servers = build_ice_servers(&cfg, "p_v6", Some("[::1]:8080"));
         assert_eq!(v6_servers.len(), 2);
         assert!(v6_servers[1].urls[0].starts_with("turn:[::1]:3478"));
+    }
+
+    #[test]
+    fn test_parse_cloudflare_turn_response_formats() {
+        let single = json!({
+            "iceServers": {
+                "urls": [
+                    "stun:stun.cloudflare.com:3478",
+                    "turn:turn.cloudflare.com:3478?transport=udp",
+                    "turns:turn.cloudflare.com:5349?transport=tcp"
+                ],
+                "username": "u_cf_1",
+                "credential": "c_cf_1"
+            }
+        });
+        let parsed = parse_cf_turn_response(&single);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].urls.len(), 3);
+        assert_eq!(parsed[0].username.as_deref(), Some("u_cf_1"));
+        assert_eq!(parsed[0].credential.as_deref(), Some("c_cf_1"));
+
+        let multi = json!({
+            "iceServers": [
+                { "urls": "turn:turn.cloudflare.com:3478?transport=tcp", "username": "u2", "credential": "c2" }
+            ]
+        });
+        let parsed_multi = parse_cf_turn_response(&multi);
+        assert_eq!(parsed_multi.len(), 1);
+        assert_eq!(parsed_multi[0].urls[0], "turn:turn.cloudflare.com:3478?transport=tcp");
     }
 
     #[test]

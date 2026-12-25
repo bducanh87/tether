@@ -1,6 +1,7 @@
 mod assist;
 #[cfg(test)]
 mod bridge_test;
+pub mod unattended;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use webview2_com::{
@@ -39,6 +40,9 @@ const STOP_MIC: usize = 17;
 const STOP_CAMERA: usize = 18;
 const STOP_RECORDING: usize = 19;
 const REVOKE: usize = 20;
+const REMOTE_SETTINGS: usize = 21;
+const INSTALL_SERVICE: usize = 22;
+const UNINSTALL_SERVICE: usize = 23;
 
 #[derive(Clone, Copy, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -173,6 +177,8 @@ struct Desktop {
     status: Cell<Status>,
     windowed: Cell<Option<(i32, WINDOWPLACEMENT)>>,
     assist: RefCell<Option<assist::Session>>,
+    selected_monitor: Cell<usize>,
+    assist_duration: Cell<u64>,
     taskbar_created: u32,
     loading: Cell<bool>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
@@ -226,13 +232,32 @@ unsafe fn run(port: u16, show: bool) -> Result<()> {
         .encode_utf16()
         .collect();
     data.szTip[..tip.len()].copy_from_slice(&tip);
+    let saved_cfg = unattended::load_config();
+    let auto_start_unattended = saved_cfg.enabled
+        && !saved_cfg.room_id.is_empty()
+        && !saved_cfg.room_key.is_empty()
+        && !saved_cfg.password_verifier.is_empty();
+    let start_url = if auto_start_unattended {
+        let base = if saved_cfg.server_url.starts_with("http://")
+            || saved_cfg.server_url.starts_with("https://")
+        {
+            saved_cfg.server_url.trim_end_matches('/').to_string()
+        } else {
+            format!("http://localhost:{port}")
+        };
+        format!("{base}/r/{}#{}", saved_cfg.room_id, saved_cfg.room_key)
+    } else {
+        format!("http://localhost:{port}")
+    };
     DESKTOP.with(|state| {
         state.get_or_init(|| Desktop {
-            url: format!("http://localhost:{port}"),
+            url: start_url,
             icon: Cell::new(data),
             status: Cell::new(Status::default()),
             windowed: Cell::new(None),
             assist: RefCell::new(None),
+            selected_monitor: Cell::new(saved_cfg.monitor),
+            assist_duration: Cell::new(saved_cfg.duration_secs),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             loading: Cell::new(false),
             controller: RefCell::new(None),
@@ -242,6 +267,15 @@ unsafe fn run(port: u16, show: bool) -> Result<()> {
     let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     if show {
         let _ = post(hwnd, OPEN);
+    } else if auto_start_unattended {
+        // Spin up WebView2 silently in the tray so Unattended Access is live immediately after boot.
+        DESKTOP.with(|state| {
+            if let Some(d) = state.get() {
+                if !d.loading.replace(true) {
+                    let _ = create_webview(hwnd, false);
+                }
+            }
+        });
     }
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -383,11 +417,17 @@ unsafe fn menu(hwnd: HWND, d: &Desktop) -> Result<()> {
                 AppendMenuW(menu, MF_STRING, STOP_RECORDING, w!("Dừng và lưu bản ghi"))?;
             }
             AppendMenuW(menu, MF_STRING, SETTINGS, w!("Cài đặt chia sẻ màn hình"))?;
+            AppendMenuW(menu, MF_STRING, REMOTE_SETTINGS, w!("Điều khiển từ xa & Unattended"))?;
             if status.room {
                 AppendMenuW(menu, MF_STRING, LEAVE, w!("Rời phòng"))?;
             }
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+        if crate::service::is_service_running() {
+            AppendMenuW(menu, MF_STRING, UNINSTALL_SERVICE, w!("Gỡ dịch vụ Admin (UAC)"))?;
+        } else {
+            AppendMenuW(menu, MF_STRING, INSTALL_SERVICE, w!("Cài dịch vụ Admin (UAC)"))?;
+        }
         AppendMenuW(menu, MF_STRING, EXIT as usize, w!("Thoát"))?;
         let _ = SetForegroundWindow(hwnd);
         let action = TrackPopupMenu(
@@ -413,11 +453,24 @@ unsafe fn menu(hwnd: HWND, d: &Desktop) -> Result<()> {
                 d.revoke();
                 return Ok(());
             }
+            INSTALL_SERVICE => {
+                std::thread::spawn(|| {
+                    let _ = crate::service::manage_service(true);
+                });
+                return Ok(());
+            }
+            UNINSTALL_SERVICE => {
+                std::thread::spawn(|| {
+                    let _ = crate::service::manage_service(false);
+                });
+                return Ok(());
+            }
             LEAVE => "leave",
             SETTINGS => "settings",
+            REMOTE_SETTINGS => "remote-settings",
             _ => return post(hwnd, action),
         };
-        if matches!(action as usize, COPY | QR | SETTINGS) {
+        if matches!(action as usize, COPY | QR | SETTINGS | REMOTE_SETTINGS) {
             d.open(hwnd);
         }
         if let Some(controller) = d.controller.borrow().as_ref() {
@@ -517,12 +570,25 @@ impl Desktop {
     }
 
     unsafe fn bind_status(&self, webview: &ICoreWebView2) -> Result<()> {
-        let prefix = format!("{}/", self.url);
+        let local_prefix = self
+            .url
+            .split("/r/")
+            .next()
+            .unwrap_or(&self.url)
+            .trim_end_matches('/')
+            .to_string()
+            + "/";
         let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             let mut value = PWSTR::null();
             args.Source(&mut value)?;
-            if !take_pwstr(value).starts_with(&prefix) {
+            let src = take_pwstr(value);
+            let allowed_unattended = {
+                let cfg = unattended::load_config();
+                !cfg.server_url.is_empty()
+                    && src.starts_with(&(cfg.server_url.trim_end_matches('/').to_string() + "/"))
+            };
+            if !src.starts_with(&local_prefix) && !allowed_unattended {
                 return Ok(());
             }
             args.WebMessageAsJson(&mut value)?;
@@ -586,7 +652,7 @@ impl Desktop {
             let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
             self.report_support();
         } else if !self.loading.replace(true) {
-            if let Err(err) = create_webview(hwnd) {
+            if let Err(err) = create_webview(hwnd, true) {
                 self.fallback(err);
             }
         }
@@ -599,9 +665,9 @@ impl Desktop {
     }
 }
 
-// Create the browser only on first open. Hiding the window leaves the live
-// document, WebRTC channels and file handles intact.
-unsafe fn create_webview(hwnd: HWND) -> Result<()> {
+// Create the browser only on first open (or silently when Unattended Access is enabled).
+// Hiding the window leaves the live document, WebRTC channels and file handles intact.
+unsafe fn create_webview(hwnd: HWND, show_on_ready: bool) -> Result<()> {
     let dir = std::env::var_os("LOCALAPPDATA")
         .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
     let profile = std::path::PathBuf::from(dir)
@@ -620,7 +686,9 @@ unsafe fn create_webview(hwnd: HWND) -> Result<()> {
                     webview.Navigate(&HSTRING::from(&d.url))?;
                     ctrl.SetIsVisible(true)?;
                     d.controller.replace(Some(ctrl));
-                    d.open(hwnd);
+                    if show_on_ready {
+                        d.open(hwnd);
+                    }
                     Ok(())
                 })();
                 if let Err(err) = result {

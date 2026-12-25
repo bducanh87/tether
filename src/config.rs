@@ -16,6 +16,8 @@ pub struct Config {
     pub turn_port: u16,
     pub turn_secret: Option<String>,
     pub turn_ttl_secs: u64,
+    pub cf_turn_key_id: Option<String>,
+    pub cf_turn_api_token: Option<String>,
 }
 
 impl Default for Config {
@@ -37,6 +39,8 @@ impl Default for Config {
             turn_port: 3478,
             turn_secret: None,
             turn_ttl_secs: 3600,
+            cf_turn_key_id: None,
+            cf_turn_api_token: None,
         }
     }
 }
@@ -222,6 +226,26 @@ impl Config {
                 .map_err(|_| format!("Invalid TURN_TTL_SECONDS: {v}"))?;
             cfg.turn_ttl_secs = parsed.clamp(60, 86_400);
         }
+        if let Some(v) = first_non_empty_env(&get_env, &["TETHER_CF_TURN_KEY_ID", "CF_TURN_KEY_ID"])
+        {
+            cfg.cf_turn_key_id = Some(v);
+        }
+        if let Some(v) = first_non_empty_env(
+            &get_env,
+            &["TETHER_CF_TURN_API_TOKEN", "CF_TURN_API_TOKEN"],
+        ) {
+            cfg.cf_turn_api_token = Some(v);
+        } else if let Some(path) = first_non_empty_env(
+            &get_env,
+            &["TETHER_CF_TURN_API_TOKEN_FILE", "CF_TURN_API_TOKEN_FILE"],
+        ) {
+            let content = std::fs::read_to_string(&path)
+                .map_err(|e| format!("Failed reading CF_TURN_API_TOKEN_FILE: {e}"))?;
+            let trimmed = content.trim().to_string();
+            if !trimmed.is_empty() {
+                cfg.cf_turn_api_token = Some(trimmed);
+            }
+        }
         if let Some(v) = first_non_empty_env(&get_env, &["TETHER_STUN_URLS", "STUN_URLS"]) {
             let urls: Vec<String> = v
                 .split(',')
@@ -283,6 +307,20 @@ impl Config {
                         cfg.turn_secret = Some(trimmed);
                     }
                 }
+                "--cf-turn-key-id" => {
+                    let val = iter.next().ok_or("--cf-turn-key-id requires a value")?;
+                    let trimmed = val.trim().to_string();
+                    if !trimmed.is_empty() {
+                        cfg.cf_turn_key_id = Some(trimmed);
+                    }
+                }
+                "--cf-turn-api-token" => {
+                    let val = iter.next().ok_or("--cf-turn-api-token requires a value")?;
+                    let trimmed = val.trim().to_string();
+                    if !trimmed.is_empty() {
+                        cfg.cf_turn_api_token = Some(trimmed);
+                    }
+                }
                 other => return Err(format!("Unknown argument: {other} (try --help)")),
             }
         }
@@ -311,6 +349,8 @@ OPTIONS:
         --turn-host <HOST>     Optional Coturn TURN relay hostname or IP (env: TETHER_TURN_HOST)
         --turn-port <PORT>     Optional Coturn TURN port (default: 3478, env: TETHER_TURN_PORT)
         --turn-secret <KEY>    Shared HMAC secret for ephemeral TURN credentials (env: TETHER_TURN_SECRET)
+        --cf-turn-key-id <ID>  Cloudflare Realtime TURN Key ID (env: TETHER_CF_TURN_KEY_ID)
+        --cf-turn-api-token <T> Cloudflare Realtime TURN API Token (env: TETHER_CF_TURN_API_TOKEN)
     -v, --version              Print version
     -h, --help                 Print this help message",
         env!("CARGO_PKG_VERSION")
@@ -341,12 +381,16 @@ mod tests {
         envs.insert("TETHER_TURN_HOST", "turn.tether.test");
         envs.insert("TETHER_TURN_PORT", "5349");
         envs.insert("TETHER_TURN_SECRET", "top-secret-value");
+        envs.insert("TETHER_CF_TURN_KEY_ID", "cf-key-123");
+        envs.insert("TETHER_CF_TURN_API_TOKEN", "cf-tok-456");
         envs.insert("TETHER_PUBLIC_URL", "HTTPS://Tether.Example.com:443/");
 
         let cfg = Config::parse_from(|k| envs.get(k).map(|v| (*v).to_string()), &[]).unwrap();
         assert_eq!(cfg.host.to_string(), "127.0.0.1");
         assert_eq!(cfg.port, 9090);
         assert_eq!(cfg.public_url.as_deref(), Some("https://tether.example.com"));
+        assert_eq!(cfg.cf_turn_key_id.as_deref(), Some("cf-key-123"));
+        assert_eq!(cfg.cf_turn_api_token.as_deref(), Some("cf-tok-456"));
         assert!(cfg.trust_proxy);
         assert!(!cfg.lan_radar);
         assert_eq!(cfg.max_ws, 2048);

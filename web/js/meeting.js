@@ -1,6 +1,6 @@
-import { Call } from './call.js?v=1.2.5';
-import { Presentation } from './presentation.js?v=1.2.5';
-import { t } from './i18n.js?v=1.2.5';
+import { Call } from './call.js?v=1.3.0';
+import { Presentation } from './presentation.js?v=1.3.0';
+import { t } from './i18n.js?v=1.3.0';
 import { triggerBlobDownload } from './sink.js';
 
 const el = id => document.getElementById(id);
@@ -77,7 +77,8 @@ export class Meeting {
   publish(link) {
     const next = { audio: !!this.local.audio, video: !!this.local.video,
       recording: !!this.recording, control: this.presentation.available(),
-      controlIssue: this.presentation.controlIssue() };
+      controlIssue: this.presentation.controlIssue(),
+      service: !!this.presentation.serviceRunning };
     if (JSON.stringify(next) === JSON.stringify(link.local)) return;
     link.local = next;
     link.send('state', next);

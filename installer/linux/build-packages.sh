@@ -9,7 +9,7 @@ set -euo pipefail
 
 BIN_PATH="${1:?Provide path to compiled static linux x86_64 tether binary}"
 OUT_DIR="${2:?Provide output directory}"
-VERSION="${3:-1.2.5}"
+VERSION="${3:-1.3.0}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"

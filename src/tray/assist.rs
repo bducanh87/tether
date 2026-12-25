@@ -6,6 +6,13 @@ use super::unattended::{self, MonitorRect};
 use super::*;
 use crate::service::RawInputEvent;
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, DrawTextW,
+    EndPaint, FillRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER,
+    DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, HFONT, OUT_DEFAULT_PRECIS, PAINTSTRUCT, TRANSPARENT,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub(super) const PROMPT: u32 = WM_APP + 4;
@@ -13,21 +20,188 @@ pub(super) const DISCONNECT: u32 = WM_APP + 5;
 pub(super) const WATCH: usize = 2;
 pub(super) const STOP: i32 = 91;
 
+const BAR_TIMER: usize = 101;
+const BAR_W_EXPANDED: i32 = 236;
+const BAR_H_EXPANDED: i32 = 28;
+const BAR_W_COLLAPSED: i32 = 84;
+const BAR_H_COLLAPSED: i32 = 5;
+
+struct StopBarState {
+    owner: HWND,
+    expanded: bool,
+    hovered: bool,
+    created: Instant,
+    last_active: Instant,
+    font: HFONT,
+}
+
+unsafe fn apply_bar_layout(bar: HWND, expanded: bool) {
+    let sw = GetSystemMetrics(SM_CXSCREEN);
+    let (w, h) = if expanded {
+        (BAR_W_EXPANDED.min(sw), BAR_H_EXPANDED)
+    } else {
+        (BAR_W_COLLAPSED.min(sw), BAR_H_COLLAPSED)
+    };
+    let x = (sw - w) / 2;
+    let _ = SetWindowPos(bar, Some(HWND_TOPMOST), x, 0, w, h, SWP_NOACTIVATE);
+    let rgn = CreateRoundRectRgn(0, -10, w + 1, h + 1, 12, 12);
+    if !rgn.is_invalid() {
+        let _ = SetWindowRgn(bar, Some(rgn), true);
+    }
+    let _ = InvalidateRect(Some(bar), None, false);
+}
+
 unsafe extern "system" fn stop_bar_proc(
     bar: HWND,
     msg: u32,
     wp: WPARAM,
     lp: LPARAM,
     id: usize,
-    owner: usize,
+    data: usize,
 ) -> LRESULT {
+    let state = &mut *(data as *mut StopBarState);
     match msg {
-        WM_LBUTTONDOWN | WM_CLOSE | BM_CLICK => {
-            let _ = post(HWND(owner as _), DISCONNECT);
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_SETCURSOR => {
+            if let Ok(cursor) = LoadCursorW(None, IDC_HAND) {
+                SetCursor(Some(cursor));
+                return LRESULT(1);
+            }
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(bar, &mut ps);
+            if !hdc.is_invalid() {
+                let mut rc = RECT::default();
+                let _ = GetClientRect(bar, &mut rc);
+                if state.expanded {
+                    // Sleek TeamViewer / UltraViewer dark pill
+                    let bg_color = if state.hovered {
+                        COLORREF(0x002B2018) // subtle dark highlight on hover
+                    } else {
+                        COLORREF(0x001D140E) // deep slate #0e141d
+                    };
+                    let bg = CreateSolidBrush(bg_color);
+                    let _ = FillRect(hdc, &rc, bg);
+                    let _ = DeleteObject(bg.into());
+
+                    // Thin 2px bottom accent strip (emerald normally, red on hover)
+                    let accent_color = if state.hovered {
+                        COLORREF(0x004444EF) // #ef4444 red
+                    } else {
+                        COLORREF(0x0081B910) // #10b981 emerald
+                    };
+                    let accent = CreateSolidBrush(accent_color);
+                    let bar_rc = RECT {
+                        left: 0,
+                        top: (rc.bottom - 2).max(0),
+                        right: rc.right,
+                        bottom: rc.bottom,
+                    };
+                    let _ = FillRect(hdc, &bar_rc, accent);
+                    let _ = DeleteObject(accent.into());
+
+                    let old_font = if !state.font.is_invalid() {
+                        Some(SelectObject(hdc, state.font.into()))
+                    } else {
+                        None
+                    };
+                    SetBkMode(hdc, TRANSPARENT);
+                    SetTextColor(hdc, COLORREF(0x00F4F7FA));
+                    let mut text: Vec<u16> = if cfg!(test) {
+                        "Tether · Test".encode_utf16().collect()
+                    } else if state.hovered {
+                        "✕  Ngắt điều khiển (Ctrl+Alt+F9)".encode_utf16().collect()
+                    } else {
+                        "●  Tether · Ngắt (Ctrl+Alt+F9)".encode_utf16().collect()
+                    };
+                    let mut text_rc = RECT {
+                        left: 6,
+                        top: 0,
+                        right: rc.right - 6,
+                        bottom: (rc.bottom - 2).max(0),
+                    };
+                    let _ = DrawTextW(
+                        hdc,
+                        &mut text,
+                        &mut text_rc,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                    );
+                    if let Some(prev) = old_font {
+                        let _ = SelectObject(hdc, prev);
+                    }
+                } else {
+                    // Auto-hidden 5px emerald pull-down tab at top center
+                    let tab = CreateSolidBrush(COLORREF(0x0081B910));
+                    let _ = FillRect(hdc, &rc, tab);
+                    let _ = DeleteObject(tab.into());
+                }
+                let _ = EndPaint(bar, &ps);
+            }
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == BAR_TIMER => {
+            let mut pt = POINT::default();
+            if GetCursorPos(&mut pt).is_ok() {
+                let sw = GetSystemMetrics(SM_CXSCREEN);
+                let cx = sw / 2;
+                let in_zone = if state.expanded {
+                    pt.y <= BAR_H_EXPANDED + 8 && (pt.x - cx).abs() <= BAR_W_EXPANDED / 2 + 16
+                } else {
+                    pt.y <= 10 && (pt.x - cx).abs() <= BAR_W_COLLAPSED / 2 + 24
+                };
+                let now = Instant::now();
+                if in_zone {
+                    state.last_active = now;
+                    if !state.expanded {
+                        state.expanded = true;
+                        state.hovered = true;
+                        apply_bar_layout(bar, true);
+                    } else if !state.hovered {
+                        state.hovered = true;
+                        let _ = InvalidateRect(Some(bar), None, false);
+                    }
+                } else {
+                    if state.hovered {
+                        state.hovered = false;
+                        let _ = InvalidateRect(Some(bar), None, false);
+                    }
+                    let delay = if now.duration_since(state.created) < Duration::from_secs(4) {
+                        Duration::from_secs(3)
+                    } else {
+                        Duration::from_millis(1400)
+                    };
+                    if state.expanded && now.duration_since(state.last_active) >= delay {
+                        state.expanded = false;
+                        apply_bar_layout(bar, false);
+                    }
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            if !state.expanded {
+                state.expanded = true;
+                state.hovered = true;
+                state.last_active = Instant::now();
+                apply_bar_layout(bar, true);
+                return LRESULT(0);
+            }
+            let _ = post(state.owner, DISCONNECT);
+            return LRESULT(0);
+        }
+        WM_CLOSE | BM_CLICK => {
+            let _ = post(state.owner, DISCONNECT);
             return LRESULT(0);
         }
         WM_NCDESTROY => {
+            let _ = KillTimer(Some(bar), BAR_TIMER);
             let _ = RemoveWindowSubclass(bar, Some(stop_bar_proc), id);
+            if !state.font.is_invalid() {
+                let _ = DeleteObject(state.font.into());
+            }
+            drop(Box::from_raw(data as *mut StopBarState));
+            return LRESULT(0);
         }
         _ => {}
     }
@@ -35,32 +209,60 @@ unsafe extern "system" fn stop_bar_proc(
 }
 
 unsafe fn create_stop_bar(hwnd: HWND) -> Result<HWND> {
-    let width = 520.min(GetSystemMetrics(SM_CXSCREEN));
-    // Independent of the main window so it remains visible in tray/compact mode.
+    let sw = GetSystemMetrics(SM_CXSCREEN);
+    let width = BAR_W_EXPANDED.min(sw);
+    // Compact TeamViewer/UltraViewer-style dark pill docked to top-center with auto-hide.
     let bar = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-        w!("BUTTON"),
-        if cfg!(test) {
-            w!("Tether · Kiểm thử nút ngắt")
-        } else {
-            w!("Tether · Đang được điều khiển · Bấm để ngắt (Ctrl+Alt+F9)")
-        },
-        WS_POPUP | WS_VISIBLE | WS_BORDER,
-        (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
+        w!("STATIC"),
+        w!("Tether"),
+        WS_POPUP | WS_VISIBLE | WINDOW_STYLE(0x0100), // SS_NOTIFY
+        (sw - width) / 2,
         0,
         width,
-        40,
+        BAR_H_EXPANDED,
         None,
         None,
         None,
         None,
     )?;
-    if !SetWindowSubclass(bar, Some(stop_bar_proc), 1, hwnd.0 as usize).as_bool()
+    let font = CreateFontW(
+        -13,
+        0,
+        0,
+        0,
+        600,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
+        (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+        w!("Segoe UI"),
+    );
+    let now = Instant::now();
+    let state = Box::into_raw(Box::new(StopBarState {
+        owner: hwnd,
+        expanded: true,
+        hovered: false,
+        created: now,
+        last_active: now,
+        font,
+    }));
+    if !SetWindowSubclass(bar, Some(stop_bar_proc), 1, state as usize).as_bool()
         || !IsWindowVisible(bar).as_bool()
     {
+        if !font.is_invalid() {
+            let _ = DeleteObject(font.into());
+        }
+        drop(Box::from_raw(state));
         let _ = DestroyWindow(bar);
         return Err(windows::Win32::Foundation::E_FAIL.into());
     }
+    apply_bar_layout(bar, true);
+    let _ = SetTimer(Some(bar), BAR_TIMER, 150, None);
     Ok(bar)
 }
 
